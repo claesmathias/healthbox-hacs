@@ -59,7 +59,7 @@ Tests run against a fake Healthbox built from real device captures in
 `tests/fixtures/`; no hardware is needed. CI runs them on the minimum
 supported Home Assistant version (from `hacs.json`) and the newest release.
 
-This custom component is based on [healthbox3 template](https://github.com/ludeeus/healthbox3).
+This custom component started from [ludeeus/integration_blueprint](https://github.com/ludeeus/integration_blueprint) and was first built by [rmassch](https://github.com/rmassch/healthbox-hacs).
 
 It comes with development environment in a container, easy to launch
 if you use Visual Studio Code. With this container you will have a stand alone

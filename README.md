@@ -196,12 +196,26 @@ Go to **Settings → Devices & services → Renson Healthbox**, open the ⋮ men
 
 ## Credits
 
-This project continues [rmassch/healthbox-hacs][upstream]. Parts of the API client are adapted from [TrojanHorsePower/ha-healthbox3][healthbox3]. Both are MIT licensed, as is this project. See the [releases page][releases] for what changed in each version.
+Maintained by [Mathias Claes](https://github.com/claesmathias). This project builds on the work of others:
+
+- **[rmassch][upstream]** wrote the original integration (2023-2025): the room sensors, boost and profile actions, and the HACS packaging.
+- **[KDRTT][kdrtt]** added the boost fans with their defaults and stop button, the profile select, the bundled dashboard card, the reconfigure and DHCP relocation flows, reauthentication and diagnostics.
+- **[Mathias Claes][this]** (from v0.9.0) replaced `pyhealthbox3` with a built-in API client, and added:
+  - the device settings and the power, energy and diagnostic sensors
+  - discovery during setup and broadcast relocation
+  - repairs and system health
+  - the options flow
+  - the test suite.
+- **[TrojanHorsePower/ha-healthbox3][healthbox3]**: parts of the API client are adapted from it.
+
+All of these are MIT licensed, as is this project. See the [releases page][releases] for what changed in each version.
 
 This project is not affiliated with or endorsed by Renson.
 
 [renson]: https://www.renson.eu/gd-gb/producten-zoeken/ventilatie/mechanische-ventilatie/units/healthbox-3-0
 [upstream]: https://github.com/rmassch/healthbox-hacs
+[kdrtt]: https://github.com/KDRTT/healthbox-hacs
+[this]: https://github.com/claesmathias/healthbox-hacs
 [healthbox3]: https://github.com/TrojanHorsePower/ha-healthbox3
 [forum-key]: https://community.home-assistant.io/t/renson-healthbox-3-0/52983/57
 [issues]: https://github.com/claesmathias/healthbox-hacs/issues
