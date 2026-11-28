@@ -35,7 +35,7 @@ A key you activated on the device yourself (for example with Renson's documented
 
 ## Diagnostics
 
-Each config entry supports **Download Diagnostics** (Settings → Devices & Services → Renson Healthbox → three-dot menu) for bug reports. The host, API key, serial and warranty numbers, MAC address, IP and Wi-Fi network name are redacted.
+Each config entry supports **Download Diagnostics** (Settings → Devices & Services → Renson Healthbox → three-dot menu) for bug reports. It contains the parsed data and every answer exactly as the device sent it, including endpoints the integration does not use yet (`/v1/global`, `/v1/constellation`). The host, API key, serial and warranty numbers, device name, MAC address, IP and Wi-Fi network name are redacted.
 
 **Settings → System → Repairs → three-dot menu → System information** has a *Renson Healthbox* section: whether Home Assistant can reach the device, firmware version, whether the API key is active, poll interval, whether the last poll succeeded, and the number of rooms. It shows no address or serial, so it is safe to paste into a forum post.
 
@@ -108,6 +108,8 @@ Each ventilated room is its own device, linked to the unit. Assign an area to a 
 | Entity | Device | Notes |
 | ------ | ------ | ----- |
 | Airflow ventilation rate | room | Live airflow as % of the room's nominal flow. Not capped at 100%: boost can push it higher. |
+| Airflow | room | Live airflow in m³/h |
+| Nominal airflow | room | Diagnostic; the room's rated airflow in m³/h, with any `offset` as an attribute |
 | Profile (sensor and select) | room | Eco / Health / Intense |
 | Boost (fan), Stop boost (button), Boost status | room | See **Boost Control** |
 | Boost level, Boost remaining, Boost remaining (formatted) | room | |
@@ -121,30 +123,32 @@ Each ventilated room is its own device, linked to the unit. Assign an area to a 
 | Error count | unit | Diagnostic; the most recent fault as attributes |
 | Clear device errors | unit | Button, diagnostic, **disabled by default**. Clears all faults at once. |
 | Firmware version, Connection type | unit | Diagnostic |
-| Wi-Fi status, Internet access | unit | Diagnostic, Wi-Fi units only |
+| Wi-Fi status, Internet access, Wi-Fi connection error | unit | Diagnostic, Wi-Fi units only. The error reads `none` when there is none. |
+| Clock offset | unit | Diagnostic; seconds the unit's clock is ahead of Home Assistant (negative: behind), with its `timezone`. A clock far off can cause the "clock failure" fault. |
 | Wi-Fi SSID | unit | Diagnostic, **disabled by default** because it names your network |
 
 ### With an API key
 
 | Entity | Device | Notes |
 | ------ | ------ | ----- |
-| Temperature, Humidity, CO2 concentration, Volatile organic compounds | room | Whichever sensors the room has. A CO2 sensor that has not warmed up after a restart is unavailable rather than 0. |
+| Temperature, Humidity, CO2 concentration, Volatile organic compounds | room | Whichever sensors the room has. A CO2 sensor that has not warmed up after a restart is unavailable rather than 0. VOC has the sensor's `raw` and `concentration_maximum` readings as attributes. |
 | Air quality index, Air quality | room | Index with a `qualification` attribute, and the same as a level |
-| CO2 threshold | room | The CO2 level (650-2000 ppm) at which demand control ramps up. Only on rooms that support it. |
+| CO2 threshold | room | The CO2 level (650-2000 ppm) at which demand control ramps up, with the lower end of the range as `minimum`. Only on rooms that support it. |
 | Ventilation level | unit | Live whole-house ventilation level, % |
 | Power | unit | The whole unit's electrical draw, W |
+| Device state | unit | Diagnostic; the unit's process state, `done` when idle (other values during calibration), with `progress` and `remaining` |
 | Energy | unit | kWh, integrated from Power, for the Energy dashboard. See **Known limitations**. |
 | Demand control | unit | Switch: sensor-driven ventilation on, or the fixed schedule |
 | Minimum ventilation level | unit | Device-wide floor, 10-30% |
-| Breeze | unit | Switch: Breeze night cooling on or off |
+| Breeze | unit | Switch: Breeze night cooling on or off, with the device's `min_hold_time` and `ramp_time` (seconds) |
 | Breeze temperature | unit | Outdoor temperature that triggers Breeze night cooling, 15-35 °C |
-| Silent mode, Silent reduction, Silent start time, Silent stop time | unit | Reduced-noise schedule. See **Known limitations**. |
+| Silent mode, Silent reduction, Silent start time, Silent stop time | unit | Reduced-noise schedule. The times carry every weekday's schedule as `days`, and `uniform` (false when days differ). See **Known limitations**. |
 
 Sensor names are translated (English and Dutch). Entity IDs created by earlier versions are kept.
 
 ### Known limitations
 
-- **Silent start and stop times apply to every day.** The device can store a different pair per weekday (Renson's app can set that), but these entities read Monday's pair and write one pair to all seven days. Changing either time overwrites any per-day schedule.
+- **Silent start and stop times apply to every day.** The device can store a different pair per weekday (Renson's app can set that). These entities show Monday's pair, with all days in their `days` attribute and `uniform: false` when they differ, and write one pair to all seven days. Changing either time overwrites any per-day schedule.
 - **Energy is estimated** from one power reading per poll. A gap of more than 15 minutes between readings, an outage, or time while Home Assistant is stopped counts nothing.
 - **The settings endpoints are not in Renson's documentation.** Demand control, minimum ventilation, Breeze, CO2 threshold and the silent schedule use the endpoints the device's own web UI uses, and are only enabled with an API key.
 - **The fault category is a best-effort label** derived from the error code. The raw code and the device's own description are always shown with it.
@@ -225,6 +229,7 @@ Everything below was added on top of the original [rmassch/healthbox-hacs][healt
 - **Built-in API client (v0.9.0)** - the integration talks to the device directly instead of through `pyhealthbox3`, retries failed reads once, and never repeats a boost command. Much of it is adapted from [TrojanHorsePower/ha-healthbox3][healthbox3] (MIT licensed).
 - **Device settings (v0.9.0, API key)** - Demand control, Silent mode and Breeze switches; Minimum ventilation level, Breeze temperature, Silent reduction and per-room CO2 threshold numbers; Silent start/stop times.
 - **More sensors (v0.9.0)** - air quality levels, Boost end time, Ventilation level, unit Power and Energy, Firmware version, Connection type and an Internet access binary sensor.
+- **Device diagnostics (v0.9.0)** - Device state, Clock offset, Wi-Fi connection error, room Airflow (m³/h) and Nominal airflow; Breeze timing, CO2 range, per-day silent schedule and VOC readings as attributes; a running boost started elsewhere shows its own duration; raw device answers in the diagnostics download.
 - **Repairs and system health (v0.9.0)** - device faults appear in Settings → Repairs; the System information page shows the unit's state.
 - **Setup by discovery (v0.9.0)** - the Healthbox is found on the network; the API key is a separate, optional step. Changing the address follows the device automatically by broadcast as well as DHCP.
 - **Options (v0.9.0)** - configurable update interval (default now 15 s, was 5 s).
