@@ -26,3 +26,5 @@ tts
 scenes.yaml
 scripts.yaml
 secrets.yaml
+# Third-party app packages kept locally for reference (not ours to redistribute)
+apk/

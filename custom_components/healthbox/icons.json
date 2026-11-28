@@ -1,0 +1,181 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "boost_status": {
+        "default": "mdi:fan",
+        "state": {
+          "off": "mdi:fan-off"
+        }
+      },
+      "internet_connection": {
+        "default": "mdi:web",
+        "state": {
+          "off": "mdi:web-off"
+        }
+      }
+    },
+    "button": {
+      "stop_boost": {
+        "default": "mdi:fan-off"
+      },
+      "clear_errors": {
+        "default": "mdi:alert-remove-outline"
+      }
+    },
+    "fan": {
+      "boost": {
+        "default": "mdi:fan-chevron-up",
+        "state": {
+          "off": "mdi:fan"
+        }
+      },
+      "boost_all": {
+        "default": "mdi:fan-plus",
+        "state": {
+          "off": "mdi:fan"
+        }
+      }
+    },
+    "number": {
+      "boost_default_level": {
+        "default": "mdi:fan-chevron-up"
+      },
+      "minimum_ventilation_level": {
+        "default": "mdi:gauge-low"
+      },
+      "breeze_temperature": {
+        "default": "mdi:weather-windy"
+      },
+      "silent_reduction": {
+        "default": "mdi:volume-minus"
+      },
+      "co2_threshold": {
+        "default": "mdi:molecule-co2"
+      }
+    },
+    "select": {
+      "boost_default_duration": {
+        "default": "mdi:timer-cog-outline"
+      },
+      "profile": {
+        "default": "mdi:account-box"
+      }
+    },
+    "sensor": {
+      "global_aqi": {
+        "default": "mdi:leaf"
+      },
+      "global_aqi_level": {
+        "default": "mdi:leaf"
+      },
+      "global_ventilation_level": {
+        "default": "mdi:weather-windy"
+      },
+      "error_count": {
+        "default": "mdi:alert-circle-outline"
+      },
+      "fan_flow": {
+        "default": "mdi:wind-power"
+      },
+      "fan_pressure": {
+        "default": "mdi:arrow-collapse-vertical"
+      },
+      "fan_rpm": {
+        "default": "mdi:fan"
+      },
+      "firmware_version": {
+        "default": "mdi:chip"
+      },
+      "connection_type": {
+        "default": "mdi:lan-connect"
+      },
+      "wifi_status": {
+        "default": "mdi:wifi"
+      },
+      "wifi_internet_connection": {
+        "default": "mdi:web"
+      },
+      "wifi_ssid": {
+        "default": "mdi:wifi-settings"
+      },
+      "voc": {
+        "default": "mdi:molecule"
+      },
+      "aqi": {
+        "default": "mdi:leaf"
+      },
+      "aqi_level": {
+        "default": "mdi:leaf"
+      },
+      "airflow_ventilation_rate": {
+        "default": "mdi:fan"
+      },
+      "profile": {
+        "default": "mdi:account-box"
+      },
+      "boost_level": {
+        "default": "mdi:fan-chevron-up"
+      },
+      "boost_remaining": {
+        "default": "mdi:timer-sand"
+      },
+      "boost_remaining_formatted": {
+        "default": "mdi:timer-sand"
+      },
+      "boost_end": {
+        "default": "mdi:timer-check-outline"
+      },
+      "device_state": {
+        "default": "mdi:state-machine"
+      },
+      "clock_offset": {
+        "default": "mdi:clock-alert-outline"
+      },
+      "wifi_connection_error": {
+        "default": "mdi:wifi-alert"
+      },
+      "flow_rate": {
+        "default": "mdi:weather-windy"
+      },
+      "nominal_flow_rate": {
+        "default": "mdi:gauge"
+      }
+    },
+    "switch": {
+      "demand_control": {
+        "default": "mdi:auto-mode"
+      },
+      "silent": {
+        "default": "mdi:sleep",
+        "state": {
+          "off": "mdi:sleep-off"
+        }
+      },
+      "breeze": {
+        "default": "mdi:weather-windy",
+        "state": {
+          "off": "mdi:weather-windy-variant"
+        }
+      }
+    },
+    "time": {
+      "silent_start_time": {
+        "default": "mdi:clock-start"
+      },
+      "silent_stop_time": {
+        "default": "mdi:clock-end"
+      }
+    }
+  },
+  "services": {
+    "start_room_boost": {
+      "service": "mdi:fan-chevron-up"
+    },
+    "stop_room_boost": {
+      "service": "mdi:fan-off"
+    },
+    "change_room_profile": {
+      "service": "mdi:account-box"
+    }
+  }
+}

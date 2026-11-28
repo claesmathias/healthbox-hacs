@@ -1,64 +1,85 @@
-"""Button platform for healthbox - a one-tap "stop boost" per zone."""
+"""Button platform for the Renson Healthbox integration."""
+
 from __future__ import annotations
 
-from homeassistant.core import HomeAssistant
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from typing import override
 
 from homeassistant.components.button import ButtonEntity
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, HealthboxRoom
-from .coordinator import HealthboxDataUpdateCoordinator
-from .entity import healthbox_room_device_info
+from .api import HealthboxError, Room
+from .const import DOMAIN
+from .coordinator import HealthboxConfigEntry, HealthboxDataUpdateCoordinator
+from .entity import HealthboxEntity, HealthboxRoomEntity
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: HealthboxConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the button platform."""
-    coordinator: HealthboxDataUpdateCoordinator = hass.data[DOMAIN][
-        config_entry.entry_id
-    ]
-
-    entities = [
+    """Set up a stop-boost button per room."""
+    coordinator = entry.runtime_data
+    entities: list[ButtonEntity] = [
         HealthboxStopBoostButton(coordinator, room)
-        for room in coordinator.api.rooms
-        if room.boost is not None
+        for room in coordinator.data.healthbox.rooms
+        if room.id in coordinator.data.boost
     ]
+    entities.append(HealthboxClearErrorsButton(coordinator))
     async_add_entities(entities)
 
 
-class HealthboxStopBoostButton(
-    CoordinatorEntity[HealthboxDataUpdateCoordinator], ButtonEntity
-):
-    """A one-tap button to stop a room's boost.
+class HealthboxStopBoostButton(HealthboxRoomEntity, ButtonEntity):
+    """Stop a room's boost in one tap (same as turning its boost fan off)."""
 
-    The fan entity's own toggle already does this (turning it off calls the
-    same stop_room_boost), this is just a more discoverable single-purpose
-    control for dashboards/automations that don't want to reach for the fan
-    card.
+    _attr_translation_key = "stop_boost"
+
+    def __init__(self, coordinator: HealthboxDataUpdateCoordinator, room: Room) -> None:
+        """Initialize the button."""
+        super().__init__(coordinator, room, "stop_boost_button")
+
+    @override
+    async def async_press(self) -> None:
+        """Stop the boost."""
+        try:
+            await self.coordinator.async_stop_boost([self.room_id])
+        except HealthboxError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="boost_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+
+class HealthboxClearErrorsButton(HealthboxEntity, ButtonEntity):
+    """Clear the faults the device reports, as Renson's app does.
+
+    The device only clears all faults at once, so this is off by default.
+    Faults that are still present come back on the next poll.
     """
 
-    _attr_has_entity_name = True
-    _attr_icon = "mdi:fan-off"
-    _attr_name = "Stop Boost"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_translation_key = "clear_errors"
 
-    def __init__(
-        self, coordinator: HealthboxDataUpdateCoordinator, room: HealthboxRoom
-    ) -> None:
-        """Initialize the stop-boost button."""
-        super().__init__(coordinator)
+    def __init__(self, coordinator: HealthboxDataUpdateCoordinator) -> None:
+        """Initialize the button."""
+        super().__init__(coordinator, "clear_errors")
 
-        self._room_id: int = int(room.room_id)
-        self._attr_unique_id = (
-            f"{coordinator.config_entry.entry_id}-{room.room_id}-stop_boost_button"
-        )
-        self._attr_device_info = healthbox_room_device_info(coordinator, room)
-
+    @override
     async def async_press(self) -> None:
-        """Stop the boost in this room."""
-        await self.coordinator.stop_room_boost(room_id=self._room_id)
-        await self.coordinator.async_request_refresh()
+        """Clear all device faults."""
+        try:
+            await self.coordinator.client.async_clear_errors()
+        except HealthboxError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        await self.coordinator.async_refresh_after_write()

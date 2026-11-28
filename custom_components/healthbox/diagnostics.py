@@ -1,76 +1,75 @@
 """Diagnostics support for the Renson Healthbox integration."""
+
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_API_KEY, CONF_HOST
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
-from .coordinator import HealthboxDataUpdateCoordinator
+from .api import HealthboxError
+from .const import API_V1_CONSTELLATION, API_V1_GLOBAL, API_V2_API_KEY_STATUS
+from .coordinator import HealthboxConfigEntry
 
-# Anything that could identify this device or its owner: the config
-# entry's own host/key, and the device's serial/warranty numbers.
+# Read only when diagnostics are downloaded: not needed for polling, and their
+# shape is not known yet, so the raw answers help extend the integration.
+_EXTRA_ENDPOINTS = (API_V1_GLOBAL, API_V1_CONSTELLATION, API_V2_API_KEY_STATUS)
+
+# Anything that identifies the device, its owner or their network.
 TO_REDACT = {
     CONF_API_KEY,
     CONF_HOST,
     "serial",
     "warranty_number",
+    "warranty",
+    "valve_warranty",
+    "device name",
+    "street",
+    "postal code",
+    "city",
+    "mac",
+    "ip",
+    "MAC",
+    "IP",
+    "ssid",
+    "unique_id",
+    "title",
 }
 
 
 async def async_get_config_entry_diagnostics(
-    hass: HomeAssistant, entry: ConfigEntry
+    hass: HomeAssistant, entry: HealthboxConfigEntry
 ) -> dict[str, Any]:
     """Return diagnostics for a config entry."""
-    coordinator: HealthboxDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
-    api = coordinator.api
-
-    rooms = [
-        {
-            "room_id": room.room_id,
-            "type": getattr(room, "room_type", None),
-            "profile_name": room.profile_name,
-            "airflow_ventilation_rate": room.airflow_ventilation_rate,
-            "boost": (
-                {
-                    "level": room.boost.level,
-                    "enabled": room.boost.enabled,
-                    "remaining": room.boost.remaining,
-                }
-                if room.boost is not None
-                else None
-            ),
-        }
-        for room in api.rooms
-    ]
-
+    coordinator = entry.runtime_data
+    data = coordinator.data
+    extra: dict[str, Any] = {}
+    for path in _EXTRA_ENDPOINTS:
+        try:
+            extra[path] = await coordinator.client.async_get_raw(path)
+        except HealthboxError as err:
+            extra[path] = {"error": str(err)}
     diagnostics: dict[str, Any] = {
-        "entry_data": dict(entry.data),
-        "advanced_api_enabled": api.advanced_api_enabled,
-        "serial": api.serial,
-        "description": api.description,
-        "warranty_number": api.warranty_number,
-        "firmware_version": api.firmware_version,
-        "global_aqi": api.global_aqi,
-        "error_count": api.error_count,
-        "wifi": {
-            "status": api.wifi.status,
-            "internet_connection": api.wifi.internet_connection,
+        "entry": {
+            "title": entry.title,
+            "unique_id": entry.unique_id,
+            "version": f"{entry.version}.{entry.minor_version}",
+            "data": dict(entry.data),
+            "options": dict(entry.options),
         },
-        "fan": {
-            "voltage": api.fan.voltage,
-            "pressure": api.fan.pressure,
-            "flow": api.fan.flow,
-            "power": api.fan.power,
-            "rpm": api.fan.rpm,
-        },
-        "rooms": rooms,
+        "api_key_active": coordinator.advanced,
+        "last_update_success": coordinator.last_update_success,
+        "update_interval_seconds": (
+            coordinator.update_interval.total_seconds() if coordinator.update_interval else None
+        ),
+        "data": asdict(data),
+        # Every answer exactly as the device sent it, so fields this
+        # integration does not use yet are visible too.
+        "raw_responses": {**coordinator.client.raw_responses, **extra},
         "boost_defaults": {
-            str(key): {"level": value.level, "duration_preset": value.duration_preset}
-            for key, value in coordinator.boost_defaults.items()
+            str(key): asdict(value) for key, value in coordinator.boost_defaults.items()
         },
     }
     return async_redact_data(diagnostics, TO_REDACT)

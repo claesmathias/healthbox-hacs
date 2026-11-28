@@ -1,45 +1,114 @@
 """Constants for the Renson Healthbox integration."""
-import voluptuous as vol
 
-from logging import Logger, getLogger
+from __future__ import annotations
+
 from datetime import timedelta
-from decimal import Decimal
+from logging import Logger, getLogger
 
 from homeassistant.const import Platform
-from homeassistant.helpers import config_validation as cv
+
+try:  # Home Assistant 2026.8+
+    from homeassistant.const import UnitOfRatio
+
+    PARTS_PER_MILLION: str = UnitOfRatio.PARTS_PER_MILLION
+except ImportError:  # older releases
+    from homeassistant.const import CONCENTRATION_PARTS_PER_MILLION
+
+    PARTS_PER_MILLION = CONCENTRATION_PARTS_PER_MILLION
 
 LOGGER: Logger = getLogger(__package__)
 
-NAME = "Healthbox "
 DOMAIN = "healthbox"
-VERSION = "0.0.1"
 MANUFACTURER = "Renson"
-ATTRIBUTION = ""
-SCAN_INTERVAL = timedelta(seconds=5)
+
+# Model string used for room devices. services.yaml's device selectors filter
+# on it, so it must not change.
+ROOM_DEVICE_MODEL = "Healthbox Room"
+
+CONF_SCAN_INTERVAL = "scan_interval"
+DEFAULT_SCAN_INTERVAL = 15
+MIN_SCAN_INTERVAL = 5
+MAX_SCAN_INTERVAL = 300
 
 PLATFORMS = [
-    Platform.SENSOR,
     Platform.BINARY_SENSOR,
+    Platform.BUTTON,
     Platform.FAN,
     Platform.NUMBER,
     Platform.SELECT,
-    Platform.BUTTON,
+    Platform.SENSOR,
+    Platform.SWITCH,
+    Platform.TIME,
 ]
 
-# Boost level range on the wire is 10-200%, not 0-100 - see
-# start_room_boost's own service schema below. Shared by fan.py (rescaling
-# onto a 0-100 fan percentage) and number.py (the default-level entity,
-# which uses the real range directly).
+# --- Local HTTP API -------------------------------------------------------
+
+# Always available, no API key needed.
+API_V1_DATA_CURRENT = "/v1/api/data/current"
+API_V1_BOOST = "/v1/api/boost/{room_id}"
+API_V2_DATA_CURRENT = "/v2/api/data/current"
+API_V2_API_KEY = "/v2/api/api_key"
+API_V2_API_KEY_STATUS = "/v2/api/api_key/status"
+API_V2_PROFILE_NAME = "/v2/api/data/current/room/{room_id}/profile_name"
+API_V2_DEVICE_FAN = "/v2/device/fan"
+API_V2_DEVICE_ERROR = "/v2/device/error"
+API_RENSON_CORE_V2_GLOBAL = "/renson_core/v2/global"
+API_RENSON_CORE_V1_WIFI_STATUS = "/renson_core/v1/wifi/client/status"
+
+# Not in Renson's documentation. They come from the device's own web UI.
+# They are only used while an API key is active.
+API_V1_DEVICE = "/v1/device"
+API_V1_DECISION = "/v1/decision"
+API_V2_DECISION_BREEZE = "/v2/decision/breeze"
+API_V2_DECISION_ROOM = "/v2/decision/room"
+
+# Used by Renson's app (seen in its native library, app 3.3.0).
+API_V1_ERROR = "/v1/error"
+API_V1_ERROR_CLEAR = "/v1/error/clear"
+# Read only for the diagnostics download; their shape is not known yet.
+API_V1_GLOBAL = "/v1/global"
+API_V1_CONSTELLATION = "/v1/constellation"
+
+API_KEY_STATE_VALID = "valid"
+
+# The device takes a few seconds to validate a newly uploaded key.
+API_KEY_STATUS_ATTEMPTS = 6
+API_KEY_STATUS_RETRY_DELAY = 2.0
+
+# UDP discovery (documented in Renson's third-party API document).
+DISCOVERY_PORT = 49152
+DISCOVERY_MESSAGE = b"RENSON_DEVICE/JSON?"
+DISCOVERY_TIMEOUT = 3.0
+
+# --- Sensor types as they appear on the wire -------------------------------
+
+SENSOR_TYPE_TEMPERATURE = "indoor temperature"
+SENSOR_TYPE_HUMIDITY = "indoor relative humidity"
+SENSOR_TYPE_CO2 = "indoor CO2"
+SENSOR_TYPE_VOC = "indoor volatile organic compounds"
+SENSOR_TYPE_AQI = "indoor air quality index"
+SENSOR_TYPE_GLOBAL_AQI = "global air quality index"
+
+# --- Profiles --------------------------------------------------------------
+
+# The device uses lowercase names. Entities and services keep the capitalized
+# names they have always shown, so existing automations keep working.
+PROFILES = ["Eco", "Health", "Intense"]
+
+# --- Boost -----------------------------------------------------------------
+
+# Boost level is a percentage of a room's nominal flow, 10-200%.
 BOOST_LEVEL_RANGE = (10, 200)
 
-# Duration presets offered by the room boost Fan entity, label -> seconds.
-# Curated subset of the existing start_room_boost service's raw 5-720 minute
-# range (see SERVICE_START_ROOM_BOOST_SCHEMA below) - a fan card's
-# preset_mode is a fixed list, not a free-form slider.
+# Duration presets offered by the boost fans, label -> seconds. Order is the
+# order shown in the UI.
 BOOST_DURATION_PRESETS: dict[str, int] = {
     "5 min": 300,
+    "10 min": 600,
     "15 min": 900,
+    "20 min": 1200,
     "30 min": 1800,
+    "45 min": 2700,
     "1 hour": 3600,
     "2 hours": 7200,
     "4 hours": 14400,
@@ -47,149 +116,54 @@ BOOST_DURATION_PRESETS: dict[str, int] = {
 DEFAULT_BOOST_DURATION_PRESET = "30 min"
 DEFAULT_BOOST_LEVEL = 100
 
-# Sentinel coordinator.boost_defaults key for the "all rooms" boost fan's
-# own default, distinct from any real (int) room id.
+# Key for the "all rooms" boost fan's defaults, distinct from any room id.
 BOOST_DEFAULTS_ALL_ROOMS_KEY = "all"
 
-# Matches services.yaml's change_room_profile options and
-# pyhealthbox3's Healthbox3Room.profile_name (a .capitalize()'d string).
-PROFILES = ["Eco", "Health", "Intense"]
+# --- Device settings (API key required) ------------------------------------
 
-SERVICE_CHANGE_ROOM_PROFILE = "change_room_profile"
-SERVICE_CHANGE_ROOM_PROFILE_SCHEMA = vol.Schema(
-    {
-        vol.Required(cv.CONF_DEVICE_ID): cv.string,
-        vol.Required("profile_name"): cv.string
-    }
-)
+# The range Renson's app offers.
+GLOBAL_MINIMUM_VENTILATION_MIN = 10.0
+GLOBAL_MINIMUM_VENTILATION_MAX = 30.0
 
-SERVICE_START_ROOM_BOOST = "start_room_boost"
-SERVICE_START_ROOM_BOOST_SCHEMA = vol.Schema(
-    {
-        vol.Required(cv.CONF_DEVICE_ID): cv.string,
-        vol.Required("boost_level"): vol.All(int, vol.Range(min=10, max=200)),
-        vol.Required("boost_timeout"): vol.All(int, vol.Range(min=5, max=720)),
-    }
-)
+# The range the device's own web UI offers.
+BREEZE_TEMP_MIN = 15.0
+BREEZE_TEMP_MAX = 35.0
 
-SERVICE_STOP_ROOM_BOOST = "stop_room_boost"
-SERVICE_STOP_ROOM_BOOST_SCHEMA = vol.Schema(
-    {vol.Required("device_id"): cv.string},
-)
+CO2_THRESHOLD_MIN = 650.0
+CO2_THRESHOLD_MAX = 2000.0
+CO2_THRESHOLD_STEP = 50.0
 
-ALL_SERVICES = [
-    SERVICE_START_ROOM_BOOST,
-    SERVICE_STOP_ROOM_BOOST,
-    SERVICE_CHANGE_ROOM_PROFILE
+SILENT_REDUCTION_MIN = 5.0
+SILENT_REDUCTION_MAX = 25.0
+
+SILENT_WEEKDAYS = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
 ]
 
+# --- Polling details ---------------------------------------------------------
 
-class HealthboxRoomBoost:
-    """Healthbox  Room Boost object."""
+# Wi-Fi status changes rarely and is slow to answer on some units.
+WIFI_STATUS_CACHE_TTL = timedelta(minutes=5)
 
-    level: float
-    enabled: bool
-    remaining: int
+# A poll is abandoned after this long, so one stuck request cannot hold the
+# coordinator forever.
+UPDATE_TIMEOUT = 60.0
 
-    def __init__(
-        self, level: float = 100, enabled: bool = False, remaining: int = 900
-    ) -> None:
-        """Initialize the HB Room Boost."""
-        self.level = level
-        self.enabled = enabled
-        self.remaining = remaining
+# Longest gap between two power samples that is still integrated into energy.
+ENERGY_MAX_GAP_SECONDS = 15 * 60
 
+# --- Services --------------------------------------------------------------
 
-class HealthboxRoom:
-    """Healthbox  Room object."""
+SERVICE_START_ROOM_BOOST = "start_room_boost"
+SERVICE_STOP_ROOM_BOOST = "stop_room_boost"
+SERVICE_CHANGE_ROOM_PROFILE = "change_room_profile"
 
-    boost: HealthboxRoomBoost = None
-
-    def __init__(self, room_id: int, room_data: object) -> None:
-        """Initialize the HB Room."""
-        self.room_id: int = room_id
-        self.name: str = room_data["name"]
-        self.type: str = room_data["type"]
-        self.sensors_data: list = room_data["sensor"]
-        self.room_type: str = room_data["type"]
-
-    @property
-    def indoor_temperature(self) -> Decimal:
-        """HB Indoor Temperature."""
-        return [
-            sensor["parameter"]["temperature"]["value"]
-            for sensor in self.sensors_data
-            if "temperature" in sensor["parameter"]
-        ][0]
-
-    @property
-    def indoor_humidity(self) -> Decimal:
-        """HB Indoor Humidity."""
-        return [
-            sensor["parameter"]["humidity"]["value"]
-            for sensor in self.sensors_data
-            if "humidity" in sensor["parameter"]
-        ][0]
-
-    @property
-    def indoor_co2_concentration(self) -> Decimal | None:
-        """HB Indoor CO2 Concentration."""
-        co2_concentration = None
-        try:
-            co2_concentration = [
-                sensor["parameter"]["concentration"]["value"]
-                for sensor in self.sensors_data
-                if "concentration" in sensor["parameter"]
-            ][0]
-        except IndexError:
-            co2_concentration = None
-        return co2_concentration
-
-    @property
-    def indoor_aqi(self) -> Decimal | None:
-        """HB Indoor Air Quality Index."""
-        aqi = None
-        try:
-            aqi = [
-                sensor["parameter"]["index"]["value"]
-                for sensor in self.sensors_data
-                if "index" in sensor["parameter"]
-            ][0]
-        except IndexError:
-            aqi = None
-        return aqi
-
-
-class HealthboxDataObject:
-    """Healthbox Data Object."""
-
-    serial: str
-    description: str
-    warranty_number: str
-
-    global_aqi: float = None
-
-    rooms: list[HealthboxRoom]
-
-    def __init__(self, data: any) -> None:
-        """Initialize."""
-        self.serial = data["serial"]
-        self.description = data["description"]
-        self.warranty_number = data["warranty_number"]
-
-        self.global_aqi = self._get_global_aqi_from_data(data)
-
-        hb_rooms: list[HealthboxRoom] = []
-        for room in data["room"]:
-            hb_room = HealthboxRoom(room, data["room"][room])
-            hb_rooms.append(hb_room)
-
-        self.rooms = hb_rooms
-
-    def _get_global_aqi_from_data(self, data: any) -> float | None:
-        """Set Global AQI from Data Object."""
-        sensors = data["sensor"]
-        for sensor in sensors:
-            if sensor["type"] == "global air quality index":
-                return sensor["parameter"]["index"]["value"]
-        return None
+ATTR_BOOST_LEVEL = "boost_level"
+ATTR_BOOST_TIMEOUT = "boost_timeout"
+ATTR_PROFILE_NAME = "profile_name"

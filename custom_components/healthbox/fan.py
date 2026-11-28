@@ -1,31 +1,34 @@
-"""Fan platform for healthbox - per-room and whole-house boost control."""
+"""Fan platform for the Renson Healthbox integration: room and whole-house boost.
+
+Boost is a fan because Home Assistant's fan card combines a level slider and a
+duration picker in one control.
+
+Turning a boost fan off does not stop ventilation. The room returns to the
+rate its profile (eco/health/intense) asks for.
+
+The fan percentage is rescaled: 1-100% maps onto the device's real 10-200%
+boost level. The real level is shown in the `level` attribute.
+"""
+
 from __future__ import annotations
 
-import asyncio
-from typing import Any
+from typing import Any, override
 
+from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.core import HomeAssistant
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util.percentage import (
     percentage_to_ranged_value,
     ranged_value_to_percentage,
 )
 
-from homeassistant.components.fan import FanEntity, FanEntityFeature
+from .api import HealthboxError, Room
+from .const import BOOST_DEFAULTS_ALL_ROOMS_KEY, BOOST_DURATION_PRESETS, BOOST_LEVEL_RANGE, DOMAIN
+from .coordinator import BoostDefaults, HealthboxConfigEntry, HealthboxDataUpdateCoordinator
+from .entity import HealthboxEntity, HealthboxRoomEntity
 
-from .const import (
-    BOOST_DEFAULTS_ALL_ROOMS_KEY,
-    BOOST_DURATION_PRESETS,
-    BOOST_LEVEL_RANGE,
-    DOMAIN,
-    LOGGER,
-    HealthboxRoom,
-)
-from .coordinator import BoostDefaults, HealthboxDataUpdateCoordinator
-from .entity import find_room, healthbox_device_info, healthbox_room_device_info
+PARALLEL_UPDATES = 0
 
 _SUPPORTED_FEATURES = (
     FanEntityFeature.TURN_ON
@@ -35,313 +38,264 @@ _SUPPORTED_FEATURES = (
 )
 
 
+def level_to_percentage(level: float) -> int:
+    """Rescale a 10-200% boost level onto the fan's 1-100%."""
+    return max(1, ranged_value_to_percentage(BOOST_LEVEL_RANGE, level))
+
+
+def percentage_to_level(percentage: int) -> int:
+    """Rescale a 1-100% fan percentage onto the 10-200% boost level."""
+    return round(percentage_to_ranged_value(BOOST_LEVEL_RANGE, percentage))
+
+
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: HealthboxConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the fan platform."""
-    coordinator: HealthboxDataUpdateCoordinator = hass.data[DOMAIN][
-        config_entry.entry_id
-    ]
-
-    boost_rooms = [room for room in coordinator.api.rooms if room.boost is not None]
-
-    entities: list[HealthboxBoostFan] = [
-        HealthboxRoomBoostFan(coordinator, room) for room in boost_rooms
-    ]
-    if boost_rooms:
+    """Set up boost fans for every room whose boost state could be read."""
+    coordinator = entry.runtime_data
+    rooms = [r for r in coordinator.data.healthbox.rooms if r.id in coordinator.data.boost]
+    entities: list[FanEntity] = [HealthboxRoomBoostFan(coordinator, room) for room in rooms]
+    if rooms:
         entities.append(HealthboxAllRoomsBoostFan(coordinator))
-
     async_add_entities(entities)
 
 
-class HealthboxBoostFan(CoordinatorEntity[HealthboxDataUpdateCoordinator], FanEntity):
-    """Shared boost-fan behavior for a single room or for all rooms at once.
+class _BoostFanMixin(FanEntity):
+    """Boost behavior shared by the room fan and the all-rooms fan.
 
-    A plain toggle-on (no percentage/preset_mode given - a tap, not the
-    slider/dropdown) starts a boost at this zone's configured
-    "Default Boost Level"/"Default Boost Duration" (see number.py/select.py),
-    so it's immediately right without having to dial it in each time.
-    Explicitly setting a percentage/preset while already on adjusts that
-    one boost without changing the configured default.
+    A plain toggle-on starts a boost at this zone's "Default boost level" and
+    "Default boost duration". Choosing a level or duration starts (or
+    restarts) the boost with it, without changing the defaults. Note that the
+    device restarts the countdown whenever a running boost is changed.
     """
 
-    _attr_has_entity_name = True
+    coordinator: HealthboxDataUpdateCoordinator
     _attr_supported_features = _SUPPORTED_FEATURES
     _attr_preset_modes = list(BOOST_DURATION_PRESETS)
-
     _defaults_key: int | str
+    # The device reports the running level and the remaining time, never the
+    # duration a boost was started with, so the chosen duration is remembered
+    # here. None until something was chosen.
+    _current_preset: str | None = None
 
-    def __init__(self, coordinator: HealthboxDataUpdateCoordinator) -> None:
-        """Initialize shared boost-fan state."""
-        super().__init__(coordinator)
-        # The device only ever reports the *active* boost's level (readable
-        # live via .boost.level) and a countdown (.remaining) - never the
-        # duration it was started with. So unlike level, there's nothing to
-        # read this back from; it's tracked locally, seeded from the
-        # configured default (None = "not yet explicitly set") and updated
-        # on every explicit turn_on(preset_mode=...)/set_preset_mode call
-        # so the dropdown actually reflects what was last commanded
-        # instead of snapping back to the default.
-        self._current_duration_preset: str | None = None
+    # --- provided by subclasses ---
 
-    # --- overridden by subclasses ---
-
-    def _target_room_ids(self) -> list[int]:
+    def _room_ids(self) -> list[int]:
         raise NotImplementedError
 
     def _is_active(self) -> bool:
         raise NotImplementedError
 
-    def _check_rooms_exist(self) -> None:
+    def _running_level(self) -> float | None:
         raise NotImplementedError
 
-    def _current_level(self) -> int:
-        """Best-effort "level currently running", for adjusting preset_mode in place.
+    def _remaining(self) -> int | None:
+        return None
 
-        Falls back to the configured default where there's no live value to
-        read (see subclasses).
-        """
-        return self._defaults().level
-
-    async def _async_apply(
-        self, enable: bool, level: int | None = None, duration_preset: str | None = None
-    ) -> None:
-        raise NotImplementedError
-
-    # --- shared behavior ---
+    # --- shared ---
 
     def _defaults(self) -> BoostDefaults:
         return self.coordinator.get_boost_defaults(self._defaults_key)
 
+    def _level(self) -> float:
+        """Return the running level while boosting, else the default."""
+        if self._is_active() and (running := self._running_level()) is not None:
+            return running
+        return self._defaults().level
+
+    def _check_rooms(self) -> list[int]:
+        room_ids = self._room_ids()
+        if not room_ids:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN, translation_key="no_boost_rooms"
+            )
+        return room_ids
+
     @property
-    def is_on(self) -> bool | None:
-        """Return true if boost is currently active."""
+    @override
+    def is_on(self) -> bool:
+        """Return whether boost is running."""
         return self._is_active()
 
     @property
+    @override
     def percentage(self) -> int:
-        """Return the boost level rescaled to 0-100, or 0 if boost is off."""
+        """Return the boost level on the fan's scale, or 0 when off."""
         if not self._is_active():
             return 0
-        return ranged_value_to_percentage(BOOST_LEVEL_RANGE, self._current_level())
+        return level_to_percentage(self._level())
+
+    def _running_timeout(self) -> int | None:
+        """Return the running boost's full duration in seconds, if known."""
+        return None
 
     @property
+    @override
     def preset_mode(self) -> str:
-        """Return the duration currently in effect.
+        """Return the running boost's duration, else the last chosen or default.
 
-        Reflects whatever was last explicitly commanded (via
-        turn_on(preset_mode=...) or set_preset_mode) - not the configured
-        default, once anything's actually been chosen. Falls back to the
-        configured default only before that's ever happened (nothing to
-        show otherwise), since there's no way to read a boost's original
-        duration back from the device (only .remaining, a countdown).
+        A boost started from Renson's app shows its own duration (snapped to
+        the nearest preset).
         """
-        return self._current_duration_preset or self._defaults().duration_preset
+        if self._is_active() and (timeout := self._running_timeout()):
+            return min(
+                BOOST_DURATION_PRESETS,
+                key=lambda label: abs(BOOST_DURATION_PRESETS[label] - timeout),
+            )
+        return self._current_preset or self._defaults().duration_preset
 
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the real boost level and, for a room, the remaining seconds."""
+        attributes: dict[str, Any] = {"level": f"{self._level():.0f}%"}
+        if (remaining := self._remaining()) is not None:
+            attributes["remaining"] = remaining
+        return attributes
+
+    async def _async_start(self, level: float, preset: str) -> None:
+        room_ids = self._check_rooms()
+        if preset not in BOOST_DURATION_PRESETS:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="invalid_preset",
+                translation_placeholders={"preset": preset},
+            )
+        self._current_preset = preset
+        try:
+            await self.coordinator.async_start_boost(
+                room_ids, level, BOOST_DURATION_PRESETS[preset]
+            )
+        except HealthboxError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="boost_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+    async def _async_stop(self) -> None:
+        room_ids = self._check_rooms()
+        try:
+            await self.coordinator.async_stop_boost(room_ids)
+        except HealthboxError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="boost_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err
+
+    @override
     async def async_turn_on(
         self,
         percentage: int | None = None,
         preset_mode: str | None = None,
         **kwargs: Any,
     ) -> None:
-        """Start a boost.
-
-        With no percentage/preset_mode given (a plain toggle-on), uses
-        this zone's configured defaults - anything explicitly passed
-        overrides just that axis for this boost.
-        """
-        self._check_rooms_exist()
+        """Start a boost; anything not given comes from the zone's defaults."""
+        if percentage == 0:
+            await self._async_stop()
+            return
         defaults = self._defaults()
-        level = (
-            round(percentage_to_ranged_value(BOOST_LEVEL_RANGE, percentage))
-            if percentage is not None
-            else defaults.level
-        )
-        duration_preset = preset_mode if preset_mode is not None else defaults.duration_preset
-        self._current_duration_preset = duration_preset
-        await self._async_apply(enable=True, level=level, duration_preset=duration_preset)
+        level = percentage_to_level(percentage) if percentage else defaults.level
+        await self._async_start(level, preset_mode or defaults.duration_preset)
 
+    @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Stop the boost."""
-        self._check_rooms_exist()
-        await self._async_apply(enable=False)
+        await self._async_stop()
 
+    @override
     async def async_set_percentage(self, percentage: int) -> None:
-        """Start (or adjust) a boost at this level, keeping the current duration.
-
-        Deliberately *not* the "only adjusts while already on" behavior
-        some fan integrations use - for a boost control, picking a level
-        is itself the "start it" action, on or off, matching what actually
-        happened when this was tried live: it silently did nothing while
-        off, which just reads as a broken dropdown.
-        """
-        self._check_rooms_exist()
+        """Start or change a boost at this level; 0 stops it."""
         if percentage == 0:
-            await self._async_apply(enable=False)
+            await self._async_stop()
             return
-        level = round(percentage_to_ranged_value(BOOST_LEVEL_RANGE, percentage))
-        duration_preset = self._current_duration_preset or self._defaults().duration_preset
-        await self._async_apply(enable=True, level=level, duration_preset=duration_preset)
+        await self._async_start(percentage_to_level(percentage), self.preset_mode)
 
+    @override
     async def async_set_preset_mode(self, preset_mode: str) -> None:
-        """Start (or adjust) a boost at this duration, keeping the current level.
-
-        See async_set_percentage's docstring for why this doesn't require
-        the fan to already be on.
-        """
-        self._check_rooms_exist()
-        self._current_duration_preset = preset_mode
-        await self._async_apply(
-            enable=True, level=self._current_level(), duration_preset=preset_mode
-        )
+        """Start or change a boost with this duration, keeping the level."""
+        await self._async_start(self._level(), preset_mode)
 
 
-class HealthboxRoomBoostFan(HealthboxBoostFan):
-    """Boost fan for a single room."""
+class HealthboxRoomBoostFan(_BoostFanMixin, HealthboxRoomEntity):
+    """Boost for one room."""
 
-    def __init__(
-        self, coordinator: HealthboxDataUpdateCoordinator, room: HealthboxRoom
-    ) -> None:
-        """Initialize the room boost fan entity."""
-        super().__init__(coordinator)
+    _attr_translation_key = "boost"
 
-        # pyhealthbox3 builds Healthbox3Room from the API's room dict (keyed
-        # by string room ids, e.g. {"1": {...}}) and just assigns that
-        # string straight through as .room_id, despite its own `: int` type
-        # hint - cast explicitly here so every later comparison against it
-        # (all of which correctly do int(room.room_id)) actually matches.
-        self._room_id: int = int(room.room_id)
-        self._defaults_key = self._room_id
-        self._attr_unique_id = (
-            f"{coordinator.config_entry.entry_id}-{room.room_id}-boost_fan"
-        )
-        self._attr_name = "Boost"
-        self._attr_device_info = healthbox_room_device_info(coordinator, room)
+    def __init__(self, coordinator: HealthboxDataUpdateCoordinator, room: Room) -> None:
+        """Initialize the fan."""
+        HealthboxRoomEntity.__init__(self, coordinator, room, "boost_fan")
+        self._defaults_key = room.id
 
     @property
-    def _room(self):
-        """Return the current room data from the coordinator, or None if missing."""
-        return find_room(self.coordinator, self._room_id)
+    @override
+    def available(self) -> bool:
+        """Return whether this room's boost state could be read."""
+        return super().available and self.room_id in self.coordinator.data.boost
 
+    @override
+    def _room_ids(self) -> list[int]:
+        return [self.room_id] if self.room is not None else []
+
+    @override
     def _is_active(self) -> bool:
-        room = self._room
-        return bool(room and room.boost and room.boost.enabled)
+        status = self.coordinator.data.boost.get(self.room_id)
+        return bool(status and status.enable)
 
-    def _current_level(self) -> int:
-        room = self._room
-        if room and room.boost and room.boost.enabled:
-            return round(room.boost.level)
-        return super()._current_level()
+    @override
+    def _running_level(self) -> float | None:
+        status = self.coordinator.data.boost.get(self.room_id)
+        return status.level if status else None
 
-    def _target_room_ids(self) -> list[int]:
-        return [self._room_id]
+    @override
+    def _remaining(self) -> int | None:
+        status = self.coordinator.data.boost.get(self.room_id)
+        return status.remaining if status else None
 
-    def _check_rooms_exist(self) -> None:
-        if self._room is None:
-            raise HomeAssistantError(
-                f"Room {self._room_id} is no longer reported by the Healthbox"
-            )
-
-    async def _async_apply(
-        self, enable: bool, level: int | None = None, duration_preset: str | None = None
-    ) -> None:
-        if enable:
-            await self.coordinator.start_room_boost(
-                room_id=self._room_id,
-                boost_level=level,
-                boost_timeout=BOOST_DURATION_PRESETS[duration_preset],
-            )
-        else:
-            await self.coordinator.stop_room_boost(room_id=self._room_id)
-        await self.coordinator.async_request_refresh()
+    @override
+    def _running_timeout(self) -> int | None:
+        status = self.coordinator.data.boost.get(self.room_id)
+        return status.timeout if status else None
 
 
-class HealthboxAllRoomsBoostFan(HealthboxBoostFan):
-    """Boost fan for every room at once, at one shared level/duration.
+class HealthboxAllRoomsBoostFan(_BoostFanMixin, HealthboxEntity):
+    """Boost every room at once, at one shared level and duration.
 
-    Mirrors how the Renson app's own "boost all" works: one shared
-    level/timeout applied identically to every room, not each room at its
-    own configured level. There's no such resource on the device itself -
-    this synthesizes it by calling the per-room boost endpoint for every
-    room in parallel.
+    Mirrors Renson's app: the device has no such resource, so this calls each
+    room's boost. On only while every room boosts.
     """
 
-    _attr_name = "Boost All Rooms"
+    _attr_translation_key = "boost_all"
     _defaults_key = BOOST_DEFAULTS_ALL_ROOMS_KEY
 
     def __init__(self, coordinator: HealthboxDataUpdateCoordinator) -> None:
-        """Initialize the whole-house boost fan entity."""
-        super().__init__(coordinator)
+        """Initialize the fan."""
+        HealthboxEntity.__init__(self, coordinator, "boost_all_fan")
 
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}-boost_all_fan"
-        self._attr_device_info = healthbox_device_info(coordinator)
-
-    def _target_room_ids(self) -> list[int]:
-        # int(...) here for the same reason as HealthboxRoomBoostFan.__init__
-        # - room.room_id is really a string despite its type hint.
+    @override
+    def _room_ids(self) -> list[int]:
         return [
-            int(room.room_id)
-            for room in self.coordinator.api.rooms
-            if room.boost is not None
+            room.id
+            for room in self.coordinator.data.healthbox.rooms
+            if room.id in self.coordinator.data.boost
         ]
 
+    @override
     def _is_active(self) -> bool:
-        room_ids = self._target_room_ids()
-        if not room_ids:
-            return False
-        active_rooms = {
-            int(room.room_id): room
-            for room in self.coordinator.api.rooms
-            if room.boost is not None
-        }
-        return all(
-            active_rooms[room_id].boost.enabled
-            for room_id in room_ids
-            if room_id in active_rooms
-        )
+        boost = self.coordinator.data.boost
+        return bool(boost) and all(status.enable for status in boost.values())
 
-    def _check_rooms_exist(self) -> None:
-        if not self._target_room_ids():
-            raise HomeAssistantError(
-                "No Healthbox rooms with boost support are currently reported"
-            )
+    @override
+    def _running_level(self) -> float | None:
+        """Return the shared level, only when every room runs the same one."""
+        levels = {status.level for status in self.coordinator.data.boost.values()}
+        return levels.pop() if len(levels) == 1 else None
 
-    async def _async_apply(
-        self, enable: bool, level: int | None = None, duration_preset: str | None = None
-    ) -> None:
-        room_ids = self._target_room_ids()
-
-        async def _apply_one(room_id: int) -> None:
-            if enable:
-                await self.coordinator.start_room_boost(
-                    room_id=room_id,
-                    boost_level=level,
-                    boost_timeout=BOOST_DURATION_PRESETS[duration_preset],
-                )
-            else:
-                await self.coordinator.stop_room_boost(room_id=room_id)
-
-        results = await asyncio.gather(
-            *(_apply_one(room_id) for room_id in room_ids), return_exceptions=True
-        )
-        await self.coordinator.async_request_refresh()
-
-        failed = [
-            room_id
-            for room_id, result in zip(room_ids, results)
-            if isinstance(result, BaseException)
-        ]
-        if failed:
-            for room_id, result in zip(room_ids, results):
-                if isinstance(result, BaseException):
-                    LOGGER.error(
-                        "Failed to %s boost for room %s: %s",
-                        "start" if enable else "stop",
-                        room_id,
-                        result,
-                    )
-            raise HomeAssistantError(
-                f"Failed to {'start' if enable else 'stop'} boost for room(s): {failed}"
-            )
+    @override
+    def _running_timeout(self) -> int | None:
+        """Return the shared duration, only when every room runs the same one."""
+        timeouts = {status.timeout for status in self.coordinator.data.boost.values()}
+        return timeouts.pop() if len(timeouts) == 1 else None

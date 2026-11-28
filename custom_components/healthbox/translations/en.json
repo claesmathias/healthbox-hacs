@@ -1,50 +1,378 @@
 {
-    "config": {
-        "step": {
-            "user": {
-                "description": "Enter the connection details for your Renson Healthbox 3.",
-                "data": {
-                    "host": "IP Address",
-                    "api_key": "API Key"
-                }
-            },
-            "reconfigure": {
-                "description": "Update the connection details for this Healthbox, e.g. if its IP address changed.",
-                "data": {
-                    "host": "IP Address",
-                    "api_key": "API Key"
-                }
-            },
-            "reauth_confirm": {
-                "description": "Your Healthbox's API key stopped working. Enter a new one to keep advanced features enabled.",
-                "data": {
-                    "api_key": "API Key"
-                }
-            }
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "manual": {
+        "title": "Connect to your Healthbox",
+        "description": "No Healthbox was found automatically. Enter the IP address or hostname of your Renson Healthbox 3.",
+        "data": {
+          "host": "Host"
         },
-        "error": {
-            "auth": "API Key is wrong.",
-            "connection": "Unable to connect to the Healthbox 3 Unit.",
-            "unknown": "Unknown error occurred."
-        },
-        "abort": {
-            "reconfigure_successful": "Reconfiguration was successful.",
-            "reauth_successful": "Re-authentication was successful.",
-            "cannot_connect": "Could not connect to the discovered Healthbox.",
-            "no_matching_entry": "No configured Healthbox matches this device; ignoring.",
-            "wrong_device": "This host belongs to a different Healthbox than the one being reconfigured."
+        "data_description": {
+          "host": "For example 192.168.1.20."
         }
+      },
+      "discovery_select": {
+        "title": "Select a Healthbox",
+        "description": "Several devices were found on your network. Select the one to set up.",
+        "data": {
+          "host": "Device"
+        }
+      },
+      "discovery_confirm": {
+        "title": "Set up this Healthbox?",
+        "description": "Found {description} (serial {serial}) at {ip}."
+      },
+      "api_key": {
+        "title": "Optional: API key",
+        "description": "Without an API key you get room airflow, boost control and profiles. An API key adds temperature, humidity, CO2, VOC and air quality sensors, power and energy, and the demand control, silent schedule, Breeze and CO2 threshold settings. Request a key from Renson support (service@renson.be) for serial {serial}. If a key is already active on the device, leave this blank: it is detected automatically.",
+        "data": {
+          "api_key": "API key"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Healthbox",
+        "description": "Change the address or API key. Leave the API key blank to keep the stored one.",
+        "data": {
+          "host": "Host",
+          "api_key": "API key"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-enter the API key",
+        "description": "The Healthbox no longer accepts the stored API key. The integration keeps running with basic functionality until you enter a valid key.",
+        "data": {
+          "api_key": "API key"
+        }
+      }
     },
-    "options": {
-        "step": {
-            "init": {
-                "data": {
-                    "api_key": "API Key"
-                }
-            }
-        },
-        "error": {
-            "invalid_auth": "API Key is wrong."
-        }
+    "error": {
+      "cannot_connect": "Failed to connect to the Healthbox. Check the address and that it is reachable from Home Assistant.",
+      "invalid_auth": "The Healthbox did not accept the API key.",
+      "unknown": "Unexpected error."
+    },
+    "abort": {
+      "already_configured": "This Healthbox is already configured.",
+      "already_in_progress": "Setup of this Healthbox is already in progress.",
+      "cannot_connect": "Could not connect to the discovered Healthbox.",
+      "no_matching_entry": "No configured Healthbox matches this device.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "wrong_device": "This address belongs to a different Healthbox than the one being reconfigured."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Update interval"
+        },
+        "data_description": {
+          "scan_interval": "How often the Healthbox is polled, in seconds. Shorter intervals put more load on the device."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "boost_status": {
+        "name": "Boost status"
+      },
+      "internet_connection": {
+        "name": "Internet access"
+      }
+    },
+    "button": {
+      "stop_boost": {
+        "name": "Stop boost"
+      },
+      "clear_errors": {
+        "name": "Clear device errors"
+      }
+    },
+    "fan": {
+      "boost": {
+        "name": "Boost"
+      },
+      "boost_all": {
+        "name": "Boost all rooms"
+      }
+    },
+    "number": {
+      "boost_default_level": {
+        "name": "Default boost level"
+      },
+      "minimum_ventilation_level": {
+        "name": "Minimum ventilation level"
+      },
+      "breeze_temperature": {
+        "name": "Breeze temperature"
+      },
+      "silent_reduction": {
+        "name": "Silent reduction"
+      },
+      "co2_threshold": {
+        "name": "CO2 threshold"
+      }
+    },
+    "select": {
+      "boost_default_duration": {
+        "name": "Default boost duration"
+      },
+      "profile": {
+        "name": "Profile"
+      }
+    },
+    "sensor": {
+      "global_aqi": {
+        "name": "Global air quality index",
+        "state_attributes": {
+          "qualification": {
+            "name": "Qualification",
+            "state": {
+              "very_good": "Very good",
+              "good": "Good",
+              "moderate": "Moderate",
+              "poor": "Poor",
+              "very_poor": "Very poor"
+            }
+          }
+        }
+      },
+      "global_aqi_level": {
+        "name": "Global air quality",
+        "state": {
+          "very_good": "Very good",
+          "good": "Good",
+          "moderate": "Moderate",
+          "poor": "Poor",
+          "very_poor": "Very poor"
+        }
+      },
+      "global_ventilation_level": {
+        "name": "Ventilation level"
+      },
+      "error_count": {
+        "name": "Error count"
+      },
+      "power": {
+        "name": "Power"
+      },
+      "energy": {
+        "name": "Energy"
+      },
+      "fan_flow": {
+        "name": "Fan flow"
+      },
+      "fan_power": {
+        "name": "Fan power"
+      },
+      "fan_pressure": {
+        "name": "Fan pressure"
+      },
+      "fan_voltage": {
+        "name": "Fan voltage"
+      },
+      "fan_rpm": {
+        "name": "Fan RPM"
+      },
+      "firmware_version": {
+        "name": "Firmware version"
+      },
+      "device_state": {
+        "name": "Device state"
+      },
+      "clock_offset": {
+        "name": "Clock offset"
+      },
+      "wifi_connection_error": {
+        "name": "Wi-Fi connection error"
+      },
+      "flow_rate": {
+        "name": "Airflow"
+      },
+      "nominal_flow_rate": {
+        "name": "Nominal airflow"
+      },
+      "connection_type": {
+        "name": "Connection type"
+      },
+      "wifi_status": {
+        "name": "Wi-Fi status"
+      },
+      "wifi_internet_connection": {
+        "name": "Wi-Fi internet connection"
+      },
+      "wifi_ssid": {
+        "name": "Wi-Fi SSID"
+      },
+      "temperature": {
+        "name": "Temperature"
+      },
+      "humidity": {
+        "name": "Humidity"
+      },
+      "co2_concentration": {
+        "name": "CO2 concentration"
+      },
+      "voc": {
+        "name": "Volatile organic compounds"
+      },
+      "aqi": {
+        "name": "Air quality index",
+        "state_attributes": {
+          "qualification": {
+            "name": "Qualification",
+            "state": {
+              "very_good": "Very good",
+              "good": "Good",
+              "moderate": "Moderate",
+              "poor": "Poor",
+              "very_poor": "Very poor"
+            }
+          }
+        }
+      },
+      "aqi_level": {
+        "name": "Air quality",
+        "state": {
+          "very_good": "Very good",
+          "good": "Good",
+          "moderate": "Moderate",
+          "poor": "Poor",
+          "very_poor": "Very poor"
+        }
+      },
+      "airflow_ventilation_rate": {
+        "name": "Airflow ventilation rate"
+      },
+      "profile": {
+        "name": "Profile"
+      },
+      "boost_level": {
+        "name": "Boost level"
+      },
+      "boost_remaining": {
+        "name": "Boost remaining"
+      },
+      "boost_remaining_formatted": {
+        "name": "Boost remaining (formatted)"
+      },
+      "boost_end": {
+        "name": "Boost end time"
+      }
+    },
+    "switch": {
+      "demand_control": {
+        "name": "Demand control"
+      },
+      "silent": {
+        "name": "Silent mode"
+      },
+      "breeze": {
+        "name": "Breeze"
+      }
+    },
+    "time": {
+      "silent_start_time": {
+        "name": "Silent start time"
+      },
+      "silent_stop_time": {
+        "name": "Silent stop time"
+      }
+    }
+  },
+  "exceptions": {
+    "room_not_found": {
+      "message": "Room {room_id} is no longer reported by the Healthbox."
+    },
+    "no_boost_rooms": {
+      "message": "The Healthbox reports no rooms that support boost."
+    },
+    "invalid_preset": {
+      "message": "Unknown boost duration: {preset}."
+    },
+    "boost_failed": {
+      "message": "Could not change the boost: {error}"
+    },
+    "write_failed": {
+      "message": "Could not change the setting on the Healthbox: {error}"
+    },
+    "settings_unavailable": {
+      "message": "The Healthbox settings could not be read. Try again later."
+    },
+    "device_not_found": {
+      "message": "Device {device_id} was not found."
+    },
+    "entry_not_loaded": {
+      "message": "The Healthbox integration for this device is not loaded."
+    },
+    "not_a_room": {
+      "message": "Device {device_id} is not a Healthbox room."
+    }
+  },
+  "issues": {
+    "device_error": {
+      "title": "Healthbox: {category} fault",
+      "description": "The Healthbox reports a {severity} fault in {category} (code {code}): {description}\n\nReported at {time}. Check the Renson app or contact your installer. This issue disappears once the device stops reporting it. The \"Clear device errors\" button (disabled by default) clears all faults at once, as the Renson app does."
+    },
+    "device_error_unknown": {
+      "title": "Healthbox reported a {severity} fault",
+      "description": "The Healthbox reports a fault (code {code}): {description}\n\nReported at {time}. Check the Renson app or contact your installer. This issue disappears once the device stops reporting it. The \"Clear device errors\" button (disabled by default) clears all faults at once, as the Renson app does."
+    }
+  },
+  "services": {
+    "start_room_boost": {
+      "name": "Start room boost",
+      "description": "Boosts the ventilation in one room.",
+      "fields": {
+        "device_id": {
+          "name": "Room",
+          "description": "The Healthbox room device."
+        },
+        "boost_level": {
+          "name": "Level",
+          "description": "Boost level, 10-200% of the room's nominal airflow."
+        },
+        "boost_timeout": {
+          "name": "Duration",
+          "description": "How long the boost lasts, in minutes."
+        }
+      }
+    },
+    "stop_room_boost": {
+      "name": "Stop room boost",
+      "description": "Stops the boost in one room.",
+      "fields": {
+        "device_id": {
+          "name": "Room",
+          "description": "The Healthbox room device."
+        }
+      }
+    },
+    "change_room_profile": {
+      "name": "Change room profile",
+      "description": "Sets the ventilation profile of one room.",
+      "fields": {
+        "device_id": {
+          "name": "Room",
+          "description": "The Healthbox room device."
+        },
+        "profile_name": {
+          "name": "Profile",
+          "description": "Eco, Health or Intense."
+        }
+      }
+    }
+  },
+  "system_health": {
+    "info": {
+      "can_reach_device": "Can reach device",
+      "firmware_version": "Firmware version",
+      "api_key_active": "API key active",
+      "poll_interval_seconds": "Poll interval (seconds)",
+      "last_poll_successful": "Last poll successful",
+      "rooms": "Rooms"
+    }
+  }
 }

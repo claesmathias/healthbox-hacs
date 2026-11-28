@@ -1,19 +1,15 @@
 start_room_boost:
-  name: Start Room Boost
-  description: Boost the fans in a specific room.
   fields:
     device_id:
-      name: Room
-      description: Room
       required: true
       selector:
         device:
-          integration: healthbox
-          model: Healthbox Room
+          filter:
+            - integration: healthbox
+              model: Healthbox Room
     boost_level:
-      name: Level
-      description: The boost %. Default is 100%
       required: true
+      default: 100
       selector:
         number:
           min: 10
@@ -22,43 +18,34 @@ start_room_boost:
           mode: slider
           unit_of_measurement: "%"
     boost_timeout:
-      name: Timeout
-      description: Duration of the boost in minutes
       required: true
+      default: 30
       selector:
         number:
           min: 5
           max: 720
           step: 1
-          mode: slider
-          unit_of_measurement: minutes
+          mode: box
+          unit_of_measurement: min
 stop_room_boost:
-  name: Stop Room Boost
-  description: Stops Boosting the fans in a specific room.
   fields:
     device_id:
-      name: Room
-      description: Room
       required: true
       selector:
         device:
-          integration: healthbox
-          model: Healthbox Room
+          filter:
+            - integration: healthbox
+              model: Healthbox Room
 change_room_profile:
-  name: Change Room Profile
-  description: Change the Room Profile
   fields:
     device_id:
-      name: Room
-      description: Room
       required: true
       selector:
         device:
-          integration: healthbox
-          model: Healthbox Room
+          filter:
+            - integration: healthbox
+              model: Healthbox Room
     profile_name:
-      name: Profile
-      description: Healthbox3 Profile
       required: true
       selector:
         select:
