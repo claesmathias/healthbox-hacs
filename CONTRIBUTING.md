@@ -44,9 +44,20 @@ People *love* thorough bug reports. I'm not even kidding.
 
 ## Use a Consistent Coding Style
 
-Use [black](https://github.com/ambv/black) to make sure the code follows the style.
+Use [ruff](https://docs.astral.sh/ruff/) (`scripts/lint`) to make sure the code follows the style.
 
 ## Test your code modification
+
+Run the test suite before opening a pull request:
+
+```
+python3 -m pip install -r requirements_test.txt
+scripts/test
+```
+
+Tests run against a fake Healthbox built from real device captures in
+`tests/fixtures/`; no hardware is needed. CI runs them on the minimum
+supported Home Assistant version (from `hacs.json`) and the newest release.
 
 This custom component is based on [healthbox3 template](https://github.com/ludeeus/healthbox3).
 
