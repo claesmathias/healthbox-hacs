@@ -319,6 +319,22 @@
     "device_error_unknown": {
       "title": "Healthbox meldt een storing ({severity})",
       "description": "De Healthbox meldt een storing (code {code}): {description}\n\nGemeld op {time}. Kijk in de Renson-app of contacteer je installateur. Deze melding verdwijnt zodra het toestel ze niet meer meldt. De knop \"Toestelfouten wissen\" (standaard uitgeschakeld) wist alle storingen tegelijk, zoals de Renson-app."
+    },
+    "unreachable": {
+      "title": "{title} is niet bereikbaar",
+      "description": "Home Assistant bereikt de Healthbox op {host} al meer dan 10 minuten niet. De entiteiten zijn niet beschikbaar.\n\nControleer of het toestel stroom heeft en verbonden is met je netwerk. Als het IP-adres veranderde en niet automatisch gevonden werd, open de integratie en kies **Opnieuw configureren** om het nieuwe adres in te voeren. Een vast IP-adres voor de Healthbox in je router voorkomt dit.\n\nDeze melding verdwijnt zodra de Healthbox weer antwoordt."
+    },
+    "unexpected_response": {
+      "title": "{title} stuurt antwoorden die Home Assistant niet kan lezen",
+      "description": "De Healthbox antwoordt al meer dan 10 minuten met gegevens die de integratie niet begrijpt: {error}\n\nDit kan gebeuren na een firmware-update, of als een ander toestel nu het IP-adres van de Healthbox gebruikt. Controleer of het adres bij de Healthbox hoort en meld het probleem daarna op de GitHub-pagina van de integratie, met de diagnosegegevens als bijlage.\n\nDeze melding verdwijnt zodra de antwoorden weer leesbaar zijn."
+    },
+    "no_internet": {
+      "title": "{title} heeft geen internettoegang",
+      "description": "De Healthbox meldt dat zijn wifi-netwerk al meer dan 30 minuten geen internettoegang heeft.\n\nDe ventilatie en Home Assistant blijven werken op je lokale netwerk. De Healthbox heeft wel internet nodig om een API-sleutel te activeren, voor de Renson-app en voor firmware-updates.\n\nDeze melding verdwijnt zodra de Healthbox weer online is. Hou je hem bewust offline, dan kan je deze melding negeren."
+    },
+    "clock_wrong": {
+      "title": "De klok van {title} staat verkeerd",
+      "description": "De klok van de Healthbox wijkt ongeveer {minutes} minuten af van die van Home Assistant. De stille modus start en stopt volgens de klok van de Healthbox en loopt dus op het verkeerde moment.\n\nDe Healthbox zet zijn klok gelijk via het internet. Controleer of hij online is en of de tijdzone juist staat in de Renson-app.\n\nDeze melding verdwijnt zodra de klok weer juist staat."
     }
   },
   "services": {

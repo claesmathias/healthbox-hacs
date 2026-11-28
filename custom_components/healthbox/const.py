@@ -150,6 +150,11 @@ SILENT_WEEKDAYS = [
 
 # Wi-Fi status changes rarely and is slow to answer on some units.
 WIFI_STATUS_CACHE_TTL = timedelta(minutes=5)
+# How often an active API key is rechecked. A revoked key does not make v2
+# data fail, so it would otherwise go unnoticed.
+API_KEY_CHECK_INTERVAL = timedelta(minutes=5)
+# A device clock off by this much raises a repair (silent mode follows it).
+CLOCK_OFFSET_PROBLEM_SECONDS = 15 * 60
 
 # A poll is abandoned after this long, so one stuck request cannot hold the
 # coordinator forever.

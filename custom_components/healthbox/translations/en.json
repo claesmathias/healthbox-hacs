@@ -319,6 +319,22 @@
     "device_error_unknown": {
       "title": "Healthbox reported a {severity} fault",
       "description": "The Healthbox reports a fault (code {code}): {description}\n\nReported at {time}. Check the Renson app or contact your installer. This issue disappears once the device stops reporting it. The \"Clear device errors\" button (disabled by default) clears all faults at once, as the Renson app does."
+    },
+    "unreachable": {
+      "title": "{title} cannot be reached",
+      "description": "Home Assistant has not reached the Healthbox at {host} for over 10 minutes. Its entities are unavailable.\n\nCheck that the unit has power and is connected to your network. If its IP address changed and it was not found automatically, open the integration and choose **Reconfigure** to enter the new address. Giving the Healthbox a fixed IP address in your router prevents this.\n\nThis issue disappears once the Healthbox answers again."
+    },
+    "unexpected_response": {
+      "title": "{title} sends answers Home Assistant cannot read",
+      "description": "For over 10 minutes the Healthbox has answered with data the integration does not understand: {error}\n\nThis can happen after a firmware update, or if another device now uses the Healthbox's IP address. Check that the address belongs to the Healthbox, then report the problem on the integration's GitHub page and attach the diagnostics download.\n\nThis issue disappears once the answers can be read again."
+    },
+    "no_internet": {
+      "title": "{title} has no internet access",
+      "description": "The Healthbox reports that its Wi-Fi network has had no internet access for over 30 minutes.\n\nVentilation and Home Assistant keep working on your local network. The Healthbox does need internet to activate an API key and to work with Renson's app and firmware updates.\n\nThis issue disappears once the Healthbox is back online. If you keep it offline on purpose, you can ignore this issue."
+    },
+    "clock_wrong": {
+      "title": "The clock of {title} is wrong",
+      "description": "The Healthbox clock is about {minutes} minutes off from Home Assistant's. Silent mode starts and stops by the Healthbox's own clock, so it runs at the wrong time.\n\nThe Healthbox sets its clock over the internet. Check that it is online and that its time zone is right in Renson's app.\n\nThis issue disappears once the clock is right again."
     }
   },
   "services": {

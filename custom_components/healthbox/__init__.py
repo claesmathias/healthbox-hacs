@@ -39,6 +39,7 @@ from .const import (
 )
 from .coordinator import HealthboxConfigEntry, HealthboxDataUpdateCoordinator
 from .entity import unit_device_info
+from .issues import Problem, async_delete_issues, async_report_problem
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
@@ -149,6 +150,7 @@ async def _async_api_key_active(
         if await client.async_activate_api_key_and_wait(api_key):
             return True
     except HealthboxConnectionError as err:
+        async_report_problem(hass, entry, Problem.UNREACHABLE, {"host": entry.data[CONF_HOST]})
         raise ConfigEntryNotReady(
             f"Cannot reach the Healthbox at {entry.data[CONF_HOST]}: {err}"
         ) from err
@@ -191,7 +193,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: HealthboxConfigEntry) -
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         entry.runtime_data.async_clear_issues()
+        async_delete_issues(hass, entry.entry_id, forget=False)
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: HealthboxConfigEntry) -> None:
+    """Drop this entry's repairs when it is deleted."""
+    async_delete_issues(hass, entry.entry_id, forget=True)
 
 
 async def async_remove_config_entry_device(

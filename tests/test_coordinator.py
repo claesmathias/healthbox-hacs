@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 
 from custom_components.healthbox.api import DiscoveryInfo
-from custom_components.healthbox.const import DOMAIN
+from custom_components.healthbox.const import DEFAULT_SCAN_INTERVAL, DOMAIN
 
 from .conftest import HOST, SERIAL, FakeHealthbox, get_device, setup_entry
 
@@ -188,7 +188,9 @@ async def test_scheduled_polling(
     """The coordinator polls on its interval."""
     await setup_entry(hass, config_entry)
     device.v2_data["room"]["1"]["sensor"][0]["parameter"]["temperature"]["value"] = 25.5
-    freezer.tick(timedelta(seconds=16))
+    # Home Assistant adds a random sub-second offset to each scheduled poll,
+    # so step well past the interval rather than just over it.
+    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL * 2))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("sensor.toilet_temperature").state == "25.5"

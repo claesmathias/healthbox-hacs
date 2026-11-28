@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, override
+from typing import Any, NoReturn, override
 
 from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry
 from homeassistant.const import CONF_HOST
@@ -32,6 +32,7 @@ from .api import (
     WifiStatus,
     async_discover_broadcast,
 )
+from .issues import Problem, async_report_problem, async_resolve_problem
 from .const import (
     BOOST_DURATION_PRESETS,
     BOOST_LEVEL_RANGE,
@@ -39,6 +40,8 @@ from .const import (
     DEFAULT_BOOST_LEVEL,
     DOMAIN,
     LOGGER,
+    API_KEY_CHECK_INTERVAL,
+    CLOCK_OFFSET_PROBLEM_SECONDS,
     UPDATE_TIMEOUT,
     WIFI_STATUS_CACHE_TTL,
 )
@@ -168,6 +171,7 @@ class HealthboxDataUpdateCoordinator(DataUpdateCoordinator[HealthboxCoordinatorD
         self._tracked_issue_ids: set[str] = set()
         self._wifi_cache: WifiStatus | None = None
         self._wifi_cached_at: datetime | None = None
+        self._key_checked_at: datetime | None = None
         # Registry id of the unit device, set by async_setup_entry.
         self.unit_device_id: str | None = None
 
@@ -244,6 +248,7 @@ class HealthboxDataUpdateCoordinator(DataUpdateCoordinator[HealthboxCoordinatorD
     async def _async_update_data(self) -> HealthboxCoordinatorData:
         async with asyncio.timeout(UPDATE_TIMEOUT):
             healthbox = await self._async_get_healthbox()
+            await self._async_check_key()
             boost = await self._async_get_boost(healthbox)
             global_info = await self._optional(self.client.async_get_global_info, "global info")
             wifi = await self._async_get_wifi(global_info)
@@ -263,10 +268,13 @@ class HealthboxDataUpdateCoordinator(DataUpdateCoordinator[HealthboxCoordinatorD
         self._async_reconcile_error_issues(errors or [])
         self._async_sync_unit_device(global_info)
         polled_at = dt_util.utcnow()
+        clock_offset = await _async_clock_offset(global_info, polled_at)
+        self._async_track_internet(global_info, wifi)
+        self._async_track_clock(clock_offset)
         return HealthboxCoordinatorData(
             healthbox=healthbox,
             polled_at=polled_at,
-            clock_offset=await _async_clock_offset(global_info, polled_at),
+            clock_offset=clock_offset,
             boost=boost,
             global_info=global_info,
             wifi=wifi,
@@ -297,8 +305,7 @@ class HealthboxDataUpdateCoordinator(DataUpdateCoordinator[HealthboxCoordinatorD
             try:
                 data = await self.client.async_get_v2_data()
             except HealthboxConnectionError as err:
-                await self._async_try_relocate()
-                raise UpdateFailed(f"Cannot reach the Healthbox: {err}") from err
+                await self._async_unreachable(err)
             except HealthboxError as err:
                 if self.advanced and not await self._async_key_still_valid():
                     self._async_handle_key_invalid()
@@ -306,20 +313,85 @@ class HealthboxDataUpdateCoordinator(DataUpdateCoordinator[HealthboxCoordinatorD
                     LOGGER.debug("v2 data unavailable without an API key, using v1: %s", err)
                     self._v2_data_works = False
                 else:
-                    raise UpdateFailed(f"Unexpected answer from the Healthbox: {err}") from err
+                    self._async_unexpected_response(err)
             else:
-                self._relocate_attempted = False
+                self._async_reachable()
                 return data
 
         try:
             data = await self.client.async_get_v1_data()
         except HealthboxConnectionError as err:
-            await self._async_try_relocate()
-            raise UpdateFailed(f"Cannot reach the Healthbox: {err}") from err
+            await self._async_unreachable(err)
         except HealthboxError as err:
-            raise UpdateFailed(f"Unexpected answer from the Healthbox: {err}") from err
-        self._relocate_attempted = False
+            self._async_unexpected_response(err)
+        self._async_reachable()
         return data
+
+    async def _async_unreachable(self, err: HealthboxError) -> NoReturn:
+        """Look for the device elsewhere, note the outage and fail the poll."""
+        await self._async_try_relocate()
+        async_report_problem(
+            self.hass,
+            self.config_entry,
+            Problem.UNREACHABLE,
+            {"host": self.config_entry.data[CONF_HOST]},
+        )
+        raise UpdateFailed(f"Cannot reach the Healthbox: {err}") from err
+
+    def _async_unexpected_response(self, err: HealthboxError) -> NoReturn:
+        """Note an answer that could not be understood and fail the poll."""
+        async_report_problem(
+            self.hass, self.config_entry, Problem.UNEXPECTED_RESPONSE, {"error": str(err)}
+        )
+        raise UpdateFailed(f"Unexpected answer from the Healthbox: {err}") from err
+
+    def _async_reachable(self) -> None:
+        """Clear outage state after a successful read."""
+        self._relocate_attempted = False
+        async_resolve_problem(self.hass, self.config_entry, Problem.UNREACHABLE)
+        async_resolve_problem(self.hass, self.config_entry, Problem.UNEXPECTED_RESPONSE)
+
+    async def _async_check_key(self) -> None:
+        """Recheck an active API key now and then.
+
+        v2 data keeps answering after a key is revoked, so a failing read alone
+        would not reveal it.
+        """
+        if not self.advanced:
+            return
+        now = dt_util.utcnow()
+        if self._key_checked_at is not None and now - self._key_checked_at < API_KEY_CHECK_INTERVAL:
+            return
+        self._key_checked_at = now
+        status = await self._optional(self.client.async_get_api_key_status, "API key status")
+        if status is not None and not status.is_valid:
+            self._async_handle_key_invalid()
+
+    def _async_track_internet(self, global_info: GlobalInfo | None, wifi: WifiStatus | None) -> None:
+        """Raise a repair when a Wi-Fi unit has been offline for a while."""
+        if global_info is not None and global_info.interface_type == "ETHERNET":
+            async_resolve_problem(self.hass, self.config_entry, Problem.NO_INTERNET)
+        elif wifi is not None and wifi.internet_connection is False:
+            async_report_problem(self.hass, self.config_entry, Problem.NO_INTERNET)
+        elif wifi is not None and wifi.internet_connection:
+            async_resolve_problem(self.hass, self.config_entry, Problem.NO_INTERNET)
+
+    def _async_track_clock(self, offset: float | None) -> None:
+        """Raise a repair when the device clock is far off.
+
+        Silent mode follows the device's own clock.
+        """
+        if offset is None:
+            return
+        if abs(offset) >= CLOCK_OFFSET_PROBLEM_SECONDS:
+            async_report_problem(
+                self.hass,
+                self.config_entry,
+                Problem.CLOCK_WRONG,
+                {"minutes": str(round(offset / 60))},
+            )
+        else:
+            async_resolve_problem(self.hass, self.config_entry, Problem.CLOCK_WRONG)
 
     async def _async_key_still_valid(self) -> bool:
         """Tell a revoked key apart from a transient parse failure."""
