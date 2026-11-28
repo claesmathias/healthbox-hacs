@@ -11,6 +11,7 @@ from homeassistant.config_entries import (
     SOURCE_DHCP,
     SOURCE_INTEGRATION_DISCOVERY,
     SOURCE_USER,
+    ConfigEntryState,
 )
 from homeassistant.const import CONF_API_KEY, CONF_HOST
 from homeassistant.core import HomeAssistant
@@ -212,6 +213,10 @@ async def test_reconfigure_keeps_key(
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data == {CONF_HOST: OTHER_HOST, CONF_API_KEY: API_KEY}
+    # The flow reloads the entry in the background; let it finish so the
+    # test does not end with a poll timer still scheduled. (The fake device
+    # only answers at HOST, so the reload itself cannot succeed here.)
+    await hass.async_block_till_done()
 
 
 async def test_reconfigure_new_key(hass: HomeAssistant, device: FakeHealthbox, config_entry: MockConfigEntry) -> None:
@@ -224,6 +229,10 @@ async def test_reconfigure_new_key(hass: HomeAssistant, device: FakeHealthbox, c
     )
     assert result["reason"] == "reconfigure_successful"
     assert config_entry.data[CONF_API_KEY] == "new-key"
+    # The flow reloads the entry in the background; let it finish so the
+    # test does not end with a poll timer still scheduled.
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
 
 
 async def test_reconfigure_invalid_key(hass: HomeAssistant, device: FakeHealthbox, config_entry: MockConfigEntry) -> None:
@@ -273,6 +282,10 @@ async def test_reauth(hass: HomeAssistant, device: FakeHealthbox, config_entry: 
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_API_KEY: "fresh"})
     assert result["reason"] == "reauth_successful"
     assert config_entry.data[CONF_API_KEY] == "fresh"
+    # The flow reloads the entry in the background; let it finish so the
+    # test does not end with a poll timer still scheduled.
+    await hass.async_block_till_done()
+    assert config_entry.state is ConfigEntryState.LOADED
 
 
 async def test_options_scan_interval(hass: HomeAssistant, device: FakeHealthbox, config_entry: MockConfigEntry) -> None:
