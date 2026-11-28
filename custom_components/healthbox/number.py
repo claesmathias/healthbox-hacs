@@ -253,6 +253,13 @@ class HealthboxRoomCO2ThresholdNumber(HealthboxRoomEntity, NumberEntity):
 
     @property
     @override
+    def extra_state_attributes(self) -> dict[str, float] | None:
+        """Return the lower end of the CO2 range, which follows the threshold."""
+        co2 = self.coordinator.data.room_co2.get(self.room_id)
+        return {"minimum": co2.minimum} if co2 else None
+
+    @property
+    @override
     def native_value(self) -> float | None:
         """Return the current threshold."""
         co2 = self.coordinator.data.room_co2.get(self.room_id)

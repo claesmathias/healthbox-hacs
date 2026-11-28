@@ -28,6 +28,13 @@ async def test_diagnostics_are_redacted(hass: HomeAssistant, device: FakeHealthb
     assert result["api_key_active"] is True
     assert len(result["data"]["healthbox"]["rooms"]) == 7
     assert result["data"]["decision"]["global_minimum"] == 20.0
+    raw = result["raw_responses"]
+    assert raw["/v1/device"]["state"]["id"] == "done"
+    assert raw["/renson_core/v2/global"]["MAC"] == "**REDACTED**"
+    assert raw["/v2/api/data/current"]["global"]["parameter"]["device name"] == "**REDACTED**"
+    assert raw["/v2/api/api_key/status"]["state"] == "valid"
+    # Endpoints the device does not have are recorded, not fatal.
+    assert "error" in raw["/v1/constellation"]
 
 
 async def test_system_health(hass: HomeAssistant, device: FakeHealthbox, config_entry: MockConfigEntry, aioclient_mock) -> None:

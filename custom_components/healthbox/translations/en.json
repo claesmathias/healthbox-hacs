@@ -179,6 +179,21 @@
       "firmware_version": {
         "name": "Firmware version"
       },
+      "device_state": {
+        "name": "Device state"
+      },
+      "clock_offset": {
+        "name": "Clock offset"
+      },
+      "wifi_connection_error": {
+        "name": "Wi-Fi connection error"
+      },
+      "flow_rate": {
+        "name": "Airflow"
+      },
+      "nominal_flow_rate": {
+        "name": "Nominal airflow"
+      },
       "connection_type": {
         "name": "Connection type"
       },

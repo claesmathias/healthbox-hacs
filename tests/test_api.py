@@ -124,7 +124,20 @@ async def test_client_reads_everything(hass: HomeAssistant, device: FakeHealthbo
     assert (await client.async_get_global_info()).interface_type == "WIFI"
     assert (await client.async_get_wifi_status()).internet_connection is True
     assert (await client.async_get_fan()).rpm == 750.0
-    assert await client.async_get_device_power() == pytest.approx(11.2413, rel=1e-3)
+    status = await client.async_get_device_status()
+    assert status.power == pytest.approx(11.2413, rel=1e-3)
+    assert status.state == "done"
+    assert status.state_progress == 100
+    assert status.subtype == "HEALTHBOX3"
+    assert status.error_count == 0
+    assert status.leak_conductance == pytest.approx(0.594, rel=1e-2)
+    info = await client.async_get_global_info()
+    assert (info.date, info.time, info.timezone) == ("09/07/2026", "02:48:30", "Europe/Brussels")
+    assert info.device_type == "HEALTHBOX3"
+    breeze = await client.async_get_breeze()
+    assert (breeze.enable, breeze.min_hold_time, breeze.ramp_time) == (True, 3600, 300)
+    assert (await client.async_get_api_key_status()).options["disable_telemetry_data_allowed"] is True
+    assert "/v1/device" in client.raw_responses
     assert await client.async_get_errors() == []
     decision = await client.async_get_decision()
     assert decision.program_enabled is False
@@ -219,3 +232,33 @@ async def test_broadcast_discovery_collects_and_dedupes(hass: HomeAssistant) -> 
     assert [(d.serial, d.ip) for d in devices] == [("S1", "192.0.2.5")]
     transport.sendto.assert_called_once_with(b"RENSON_DEVICE/JSON?", ("255.255.255.255", 49152))
     transport.close.assert_called_once()
+
+
+def test_silent_schedule_per_day() -> None:
+    """Every weekday is read; a differing day makes the schedule non-uniform."""
+    from custom_components.healthbox.api import _parse_decision
+
+    raw = load_fixture("v1-decision.json")
+    silent = _parse_decision(raw).silent
+    assert silent.is_uniform
+    assert silent.days["sunday"] == ("22:00:00", "08:00:00")
+    raw["silent"]["saturday"] = [{"silent": True, "time": "23:00:00"}, {"silent": False, "time": "09:00:00"}]
+    silent = _parse_decision(raw).silent
+    assert not silent.is_uniform
+    assert silent.days["saturday"] == ("23:00:00", "09:00:00")
+
+
+async def test_clock_offset_handles_both_date_orders() -> None:
+    """The device date order is ambiguous; the reading nearer now wins."""
+    from datetime import UTC, datetime
+
+    from custom_components.healthbox.api import GlobalInfo
+    from custom_components.healthbox.coordinator import _async_clock_offset
+
+    now = datetime(2026, 7, 9, 0, 48, 0, tzinfo=UTC)  # 02:48 in Brussels (CEST)
+    info = GlobalInfo(date="09/07/2026", time="02:48:30", timezone="Europe/Brussels")
+    assert await _async_clock_offset(info, now) == pytest.approx(30)
+    us_now = datetime(2026, 9, 7, 0, 48, 0, tzinfo=UTC)
+    assert await _async_clock_offset(info, us_now) == pytest.approx(30)
+    assert await _async_clock_offset(GlobalInfo(date="bad", time="x"), now) is None
+    assert await _async_clock_offset(None, now) is None

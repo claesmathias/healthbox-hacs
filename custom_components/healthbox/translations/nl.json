@@ -179,6 +179,21 @@
       "firmware_version": {
         "name": "Firmwareversie"
       },
+      "device_state": {
+        "name": "Toestelstatus"
+      },
+      "clock_offset": {
+        "name": "Klokafwijking"
+      },
+      "wifi_connection_error": {
+        "name": "Wifi-verbindingsfout"
+      },
+      "flow_rate": {
+        "name": "Luchtdebiet"
+      },
+      "nominal_flow_rate": {
+        "name": "Nominaal luchtdebiet"
+      },
       "connection_type": {
         "name": "Verbindingstype"
       },

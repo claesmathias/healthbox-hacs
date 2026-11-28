@@ -244,6 +244,45 @@ UNIT_SENSORS: tuple[HealthboxSensorDescription, ...] = (
         exists_fn=_has_fan("rpm"),
     ),
     HealthboxSensorDescription(
+        # The device's process state: "done" when idle, other values while
+        # calibrating or testing.
+        key="device_state",
+        translation_key="device_state",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: data.device.state if data.device else None,
+        exists_fn=lambda c: c.data.device is not None and c.data.device.state is not None,
+        attributes_fn=lambda data: (
+            {
+                key: value
+                for key, value in (
+                    ("progress", data.device.state_progress),
+                    ("remaining", data.device.state_remaining),
+                )
+                if value is not None
+            }
+            or None
+            if data.device
+            else None
+        ),
+    ),
+    HealthboxSensorDescription(
+        key="clock_offset",
+        translation_key="clock_offset",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        value_fn=lambda data: (
+            round(data.clock_offset) if data.clock_offset is not None else None
+        ),
+        exists_fn=lambda c: c.data.clock_offset is not None,
+        attributes_fn=lambda data: (
+            {"timezone": data.global_info.timezone}
+            if data.global_info and data.global_info.timezone
+            else None
+        ),
+    ),
+    HealthboxSensorDescription(
         key="firmware_version",
         translation_key="firmware_version",
         entity_category=EntityCategory.DIAGNOSTIC,
@@ -263,6 +302,14 @@ UNIT_SENSORS: tuple[HealthboxSensorDescription, ...] = (
         translation_key="wifi_status",
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.wifi.status if data.wifi else None,
+        exists_fn=_is_wifi_unit,
+    ),
+    HealthboxSensorDescription(
+        # Why the unit last failed to join Wi-Fi; "none" when it did not.
+        key="wifi_connection_error",
+        translation_key="wifi_connection_error",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda data: (data.wifi.connection_error or "none") if data.wifi else None,
         exists_fn=_is_wifi_unit,
     ),
     HealthboxSensorDescription(
@@ -330,6 +377,17 @@ def _room_aqi_attributes(_: HealthboxCoordinatorData, room: Room) -> dict[str, A
     return _aqi_attributes(sensor.parameters, ("main_pollutant",)) if sensor else None
 
 
+def _extra_parameters(
+    room: Room, sensor_type: str, keys: tuple[str, ...]
+) -> dict[str, Any] | None:
+    """Return a sensor's secondary readings (e.g. VOC raw and maximum)."""
+    sensor = room.sensor(sensor_type)
+    if sensor is None:
+        return None
+    values = {key: _number(sensor.value(key)) for key in keys}
+    return {key: value for key, value in values.items() if value is not None} or None
+
+
 def _has_boost(coordinator: HealthboxDataUpdateCoordinator, room: Room) -> bool:
     return room.id in coordinator.data.boost
 
@@ -386,6 +444,9 @@ ROOM_SENSORS: tuple[HealthboxRoomSensorDescription, ...] = (
         suggested_display_precision=0,
         value_fn=_room_value(SENSOR_TYPE_VOC, "concentration", "voc_calc_embedded"),
         exists_fn=_room_has(SENSOR_TYPE_VOC),
+        attributes_fn=lambda _, room: _extra_parameters(
+            room, SENSOR_TYPE_VOC, ("concentration_maximum", "raw")
+        ),
     ),
     HealthboxRoomSensorDescription(
         key="aqi",
@@ -415,6 +476,29 @@ ROOM_SENSORS: tuple[HealthboxRoomSensorDescription, ...] = (
             ratio * 100 if (ratio := room.airflow_ratio) is not None else None
         ),
         exists_fn=lambda _, room: room.airflow_ratio is not None,
+    ),
+    HealthboxRoomSensorDescription(
+        key="flow_rate",
+        translation_key="flow_rate",
+        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+        suggested_display_precision=1,
+        value_fn=lambda _, room: room.flow_rate,
+        exists_fn=lambda _, room: room.flow_rate is not None,
+    ),
+    HealthboxRoomSensorDescription(
+        key="nominal_flow_rate",
+        translation_key="nominal_flow_rate",
+        device_class=SensorDeviceClass.VOLUME_FLOW_RATE,
+        native_unit_of_measurement=UnitOfVolumeFlowRate.CUBIC_METERS_PER_HOUR,
+        suggested_display_precision=0,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda _, room: room.nominal_flow,
+        exists_fn=lambda _, room: room.nominal_flow is not None,
+        attributes_fn=lambda _, room: (
+            {"offset": room.offset_flow} if room.offset_flow else None
+        ),
     ),
     HealthboxRoomSensorDescription(
         key="profile",

@@ -9,6 +9,7 @@ from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant, State
 from homeassistant.helpers import entity_registry as er
 
+from custom_components.healthbox.api import DeviceStatus
 from custom_components.healthbox.sensor import HealthboxEnergySensor, format_remaining
 
 from .conftest import FakeHealthbox, setup_entry
@@ -115,20 +116,20 @@ async def test_energy_integration(hass: HomeAssistant, device: FakeHealthbox, co
     sensor.entity_id = "sensor.test_energy"
     sensor.async_write_ha_state = lambda: None
 
-    coordinator.data.power = 100.0
+    coordinator.data.device = DeviceStatus(power=100.0)
     sensor._handle_coordinator_update()
     now[0] += 3600
-    coordinator.data.power = 200.0
+    coordinator.data.device = DeviceStatus(power=200.0)
     sensor._handle_coordinator_update()
     assert sensor.native_value == pytest.approx(0.0)  # gap > 15 min
     now[0] += 600
-    coordinator.data.power = 400.0
+    coordinator.data.device = DeviceStatus(power=400.0)
     sensor._handle_coordinator_update()
     assert sensor.native_value == pytest.approx((200 + 400) / 2 * 600 / 3_600_000)
-    coordinator.data.power = None
+    coordinator.data.device = None
     sensor._handle_coordinator_update()
     now[0] += 60
-    coordinator.data.power = 400.0
+    coordinator.data.device = DeviceStatus(power=400.0)
     sensor._handle_coordinator_update()
     assert sensor.native_value == pytest.approx(0.05)  # nothing across the outage
 
@@ -142,3 +143,33 @@ async def test_energy_restored(hass: HomeAssistant, device: FakeHealthbox, confi
     )
     await setup_entry(hass, config_entry)
     assert hass.states.get("sensor.healthbox_3_0_energy").state == "1.5"
+
+
+async def test_parser_extras(hass: HomeAssistant, device: FakeHealthbox, config_entry: MockConfigEntry) -> None:
+    """Fields the device sends besides the headline values are exposed."""
+    await setup_entry(hass, config_entry)
+    state = hass.states.get("sensor.healthbox_3_0_device_state")
+    assert state.state == "done"
+    assert state.attributes["progress"] == 100.0
+    assert hass.states.get("sensor.healthbox_3_0_wi_fi_connection_error").state == "none"
+    offset = hass.states.get("sensor.healthbox_3_0_clock_offset")
+    assert offset is not None and offset.attributes["timezone"] == "Europe/Brussels"
+    assert hass.states.get("sensor.toilet_airflow").state == "6.0"
+    assert hass.states.get("sensor.toilet_nominal_airflow").state == "30.0"
+    voc = hass.states.get("sensor.toilet_volatile_organic_compounds")
+    assert voc.attributes["raw"] == 9000.0
+    assert voc.attributes["concentration_maximum"] == 700.0
+    breeze = hass.states.get("switch.healthbox_3_0_breeze")
+    assert breeze.attributes["min_hold_time"] == 3600
+    assert breeze.attributes["ramp_time"] == 300
+    assert hass.states.get("number.toilet_co2_threshold").attributes["minimum"] == 650.0
+    start = hass.states.get("time.healthbox_3_0_silent_start_time")
+    assert start.attributes["uniform"] is True
+    assert start.attributes["days"]["monday"] == "22:00:00-08:00:00"
+
+
+async def test_wifi_connection_error(hass: HomeAssistant, device: FakeHealthbox, config_entry: MockConfigEntry) -> None:
+    """A reported Wi-Fi error is shown as-is."""
+    device.wifi["connection_error"] = "WRONG_PASSWORD"
+    await setup_entry(hass, config_entry)
+    assert hass.states.get("sensor.healthbox_3_0_wi_fi_connection_error").state == "WRONG_PASSWORD"

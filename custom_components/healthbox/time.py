@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import override
+from typing import Any, override
 
 from homeassistant.components.time import TimeEntity
 from homeassistant.const import EntityCategory
@@ -72,6 +72,22 @@ class HealthboxSilentTime(HealthboxEntity, TimeEntity):
             return dt.time.fromisoformat(silent.start_time if self._start else silent.stop_time)
         except ValueError:
             return None
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return the per-day schedule stored on the device.
+
+        `uniform` is false when Renson's app has set different days; this
+        entity shows Monday, and changing it sets every day.
+        """
+        silent = self._silent()
+        if silent is None or not silent.days:
+            return None
+        return {
+            "uniform": silent.is_uniform,
+            "days": {day: f"{start}-{stop}" for day, (start, stop) in silent.days.items()},
+        }
 
     @override
     async def async_set_value(self, value: dt.time) -> None:

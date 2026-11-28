@@ -206,6 +206,7 @@ class ApiKeyStatus:
     """Result of `/v2/api/api_key/status`."""
 
     state: str
+    options: dict[str, Any] = field(default_factory=dict)
 
     @property
     def is_valid(self) -> bool:
@@ -221,6 +222,12 @@ class GlobalInfo:
     mac: str | None = None
     ip: str | None = None
     interface_type: str | None = None
+    device_type: str | None = None
+    # The device's own clock, as it reports it: "DD/MM/YYYY", "HH:MM:SS", an
+    # IANA zone. Turned into a clock offset by the coordinator.
+    date: str | None = None
+    time: str | None = None
+    timezone: str | None = None
 
 
 @dataclass
@@ -257,6 +264,13 @@ class SilentSettings:
     reduction: float
     start_time: str  # "HH:MM:SS"
     stop_time: str  # "HH:MM:SS"
+    # Every weekday's (start, stop) pair, as stored on the device.
+    days: dict[str, tuple[str, str]] = field(default_factory=dict)
+
+    @property
+    def is_uniform(self) -> bool:
+        """Return whether every day uses the same pair (what the entities show)."""
+        return len(set(self.days.values())) <= 1
 
 
 @dataclass
@@ -280,6 +294,27 @@ class BreezeSettings:
 
     average_temp: float
     enable: bool | None = None
+    min_hold_time: int | None = None  # seconds
+    ramp_time: int | None = None  # seconds
+
+
+@dataclass
+class DeviceStatus:
+    """Parsed `/v1/device`: power, operating state and leakage figures.
+
+    `state` is the device's process state ("done" when idle; other values
+    were seen during calibration). The conductance and calibration-pressure
+    blocks are internal and only kept raw for diagnostics.
+    """
+
+    power: float | None = None
+    subtype: str | None = None
+    state: str | None = None
+    state_progress: float | None = None
+    state_remaining: float | None = None
+    error_count: int | None = None
+    leak_conductance: float | None = None
+    calibration_power: float | None = None
 
 
 @dataclass
@@ -426,11 +461,16 @@ def _parse_boost(raw: Any) -> BoostStatus:
 def _parse_global_info(raw: Any) -> GlobalInfo:
     if not isinstance(raw, dict):
         raise HealthboxInvalidResponseError("Unexpected global info response shape")
+    clock = raw.get("datetime") if isinstance(raw.get("datetime"), dict) else {}
     return GlobalInfo(
         firmware_version=_optional_str(raw.get("firmware version")),
         mac=_optional_str(raw.get("MAC")),
         ip=_optional_str(raw.get("IP")),
         interface_type=_optional_str(raw.get("IFTYPE")),
+        device_type=_optional_str(raw.get("device_type")),
+        date=_optional_str(clock.get("date")),
+        time=_optional_str(clock.get("time")),
+        timezone=_optional_str(clock.get("timezone")),
     )
 
 
@@ -458,23 +498,46 @@ def _parse_fan(raw: Any) -> FanStatus:
     )
 
 
-def _parse_device_power(raw: Any) -> float | None:
-    """Return the unit's own power draw (W) from `/v1/device`."""
+def _parse_device_status(raw: Any) -> DeviceStatus:
+    """Parse `/v1/device`."""
     if not isinstance(raw, dict):
         raise HealthboxInvalidResponseError("Unexpected /v1/device response shape")
-    return _finite_number(raw.get("power"))
+    state = raw.get("state") if isinstance(raw.get("state"), dict) else {}
+    conductance = raw.get("conductance") if isinstance(raw.get("conductance"), dict) else {}
+    errors = raw.get("error")
+    return DeviceStatus(
+        power=_finite_number(raw.get("power")),
+        subtype=_optional_str(raw.get("subtype")),
+        state=_optional_str(state.get("id")),
+        state_progress=_finite_number(state.get("progress")),
+        state_remaining=_finite_number(state.get("remaining")),
+        error_count=len(errors) if isinstance(errors, list) else None,
+        leak_conductance=_finite_number(conductance.get("c_leak")),
+        calibration_power=_finite_number(raw.get("c_mode_power")),
+    )
 
 
 def _parse_silent(raw: Any) -> SilentSettings | None:
     if not isinstance(raw, dict):
         return None
+    def pair(day: Any) -> tuple[str, str]:
+        schedule = {entry["silent"]: entry["time"] for entry in day}
+        return str(schedule[True]), str(schedule[False])
+
     try:
-        schedule = {entry["silent"]: entry["time"] for entry in raw["monday"]}
+        start, stop = pair(raw["monday"])
+        days: dict[str, tuple[str, str]] = {}
+        for weekday in SILENT_WEEKDAYS:
+            try:
+                days[weekday] = pair(raw[weekday])
+            except (KeyError, TypeError):
+                continue
         return SilentSettings(
             enable=bool(raw["enable"]),
             reduction=float(raw["reduction"]),
-            start_time=str(schedule[True]),
-            stop_time=str(schedule[False]),
+            start_time=start,
+            stop_time=stop,
+            days=days,
         )
     except (KeyError, TypeError, ValueError):
         return None
@@ -495,9 +558,13 @@ def _parse_decision(raw: Any) -> DeviceDecision:
 def _parse_breeze(raw: Any) -> BreezeSettings:
     try:
         enable = raw.get("enable")
+        hold = _finite_number(raw.get("min_hold_time"))
+        ramp = _finite_number(raw.get("ramp_time"))
         return BreezeSettings(
             average_temp=float(raw["average_temp"]),
             enable=enable if isinstance(enable, bool) else None,
+            min_hold_time=int(hold) if hold is not None else None,
+            ramp_time=int(ramp) if ramp is not None else None,
         )
     except (KeyError, TypeError, ValueError) as err:
         raise HealthboxInvalidResponseError("Unexpected breeze response shape") from err
@@ -673,6 +740,8 @@ class HealthboxApiClient:
         self._base_url = f"http://{host}"
         # The device's embedded web server struggles with parallel requests.
         self._lock = asyncio.Lock()
+        # The last answer to every GET, kept for the diagnostics download.
+        self.raw_responses: dict[str, Any] = {}
 
     @property
     def host(self) -> str:
@@ -687,13 +756,16 @@ class HealthboxApiClient:
         """
         async with self._lock:
             try:
-                return await self._request_once(method, path, **kwargs)
+                result = await self._request_once(method, path, **kwargs)
             except HealthboxConnectionError:
                 if method != "GET":
                     raise
                 _LOGGER.debug("Retrying GET %s after a connection failure", path)
                 await asyncio.sleep(_READ_RETRY_DELAY)
-                return await self._request_once(method, path, **kwargs)
+                result = await self._request_once(method, path, **kwargs)
+            if method == "GET":
+                self.raw_responses[path] = result
+            return result
 
     async def _request_once(
         self, method: str, path: str, *, expect_json: bool = True, **kwargs: Any
@@ -750,7 +822,10 @@ class HealthboxApiClient:
         raw = await self._request("GET", API_V2_API_KEY_STATUS)
         if not isinstance(raw, dict) or not isinstance(raw.get("state"), str):
             raise HealthboxInvalidResponseError("Unexpected api_key/status response shape")
-        return ApiKeyStatus(state=raw["state"])
+        options = raw.get("options")
+        return ApiKeyStatus(
+            state=raw["state"], options=options if isinstance(options, dict) else {}
+        )
 
     async def async_get_global_info(self) -> GlobalInfo:
         """Fetch firmware version, MAC, IP and interface type."""
@@ -766,9 +841,13 @@ class HealthboxApiClient:
         """Fetch the fan's own readings."""
         return _parse_fan(await self._request("GET", API_V2_DEVICE_FAN))
 
-    async def async_get_device_power(self) -> float | None:
-        """Fetch the unit's total power draw in watts."""
-        return _parse_device_power(await self._request("GET", API_V1_DEVICE))
+    async def async_get_device_status(self) -> DeviceStatus:
+        """Fetch the unit's power draw and operating state."""
+        return _parse_device_status(await self._request("GET", API_V1_DEVICE))
+
+    async def async_get_raw(self, path: str) -> Any:
+        """Fetch any endpoint unparsed (used for diagnostics only)."""
+        return await self._request("GET", path)
 
     async def async_get_errors(self) -> list[DeviceError]:
         """Fetch the faults the device currently reports.

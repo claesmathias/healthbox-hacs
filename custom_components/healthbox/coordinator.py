@@ -21,6 +21,7 @@ from .api import (
     BreezeSettings,
     DeviceDecision,
     DeviceError,
+    DeviceStatus,
     FanStatus,
     GlobalInfo,
     HealthboxApiClient,
@@ -66,10 +67,17 @@ class HealthboxCoordinatorData:
     wifi: WifiStatus | None = None
     fan: FanStatus | None = None
     errors: list[DeviceError] | None = None
-    power: float | None = None
+    device: DeviceStatus | None = None
+    # Seconds the device clock runs ahead of Home Assistant (negative: behind).
+    clock_offset: float | None = None
     decision: DeviceDecision | None = None
     breeze: BreezeSettings | None = None
     room_co2: dict[int, RoomCO2Demand] = field(default_factory=dict)
+
+    @property
+    def power(self) -> float | None:
+        """Return the unit's power draw in watts, if known."""
+        return self.device.power if self.device else None
 
     @property
     def firmware_version(self) -> str | None:
@@ -104,6 +112,27 @@ def _seed_defaults(status: BoostStatus) -> BoostDefaults:
     if status.default_timeout:
         defaults.duration_preset = _nearest_preset(status.default_timeout)
     return defaults
+
+
+async def _async_clock_offset(info: GlobalInfo | None, now: datetime) -> float | None:
+    """Return how far the device clock is from `now`, in seconds.
+
+    The capture shows "09/07/2026", which does not say whether the day or the
+    month comes first. Both readings are tried and the one nearer `now` wins;
+    a real clock is never months out, so the right one is always nearer.
+    """
+    if info is None or not (info.date and info.time):
+        return None
+    zone = await dt_util.async_get_time_zone(info.timezone) if info.timezone else None
+    zone = zone or dt_util.get_default_time_zone()
+    offsets = []
+    for fmt in ("%d/%m/%Y %H:%M:%S", "%m/%d/%Y %H:%M:%S"):
+        try:
+            local = datetime.strptime(f"{info.date} {info.time}", fmt).replace(tzinfo=zone)
+        except ValueError:
+            continue
+        offsets.append((local - now).total_seconds())
+    return min(offsets, key=abs) if offsets else None
 
 
 class HealthboxDataUpdateCoordinator(DataUpdateCoordinator[HealthboxCoordinatorData]):
@@ -220,10 +249,10 @@ class HealthboxDataUpdateCoordinator(DataUpdateCoordinator[HealthboxCoordinatorD
             wifi = await self._async_get_wifi(global_info)
             fan = await self._optional(self.client.async_get_fan, "fan status")
             errors = await self._optional(self.client.async_get_errors, "device errors")
-            power = decision = breeze = None
+            device = decision = breeze = None
             room_co2: dict[int, RoomCO2Demand] = {}
             if self.advanced:
-                power = await self._optional(self.client.async_get_device_power, "power")
+                device = await self._optional(self.client.async_get_device_status, "device")
                 decision = await self._optional(self.client.async_get_decision, "decision")
                 breeze = await self._optional(self.client.async_get_breeze, "breeze")
                 room_co2 = (
@@ -233,15 +262,17 @@ class HealthboxDataUpdateCoordinator(DataUpdateCoordinator[HealthboxCoordinatorD
 
         self._async_reconcile_error_issues(errors or [])
         self._async_sync_unit_device(global_info)
+        polled_at = dt_util.utcnow()
         return HealthboxCoordinatorData(
             healthbox=healthbox,
-            polled_at=dt_util.utcnow(),
+            polled_at=polled_at,
+            clock_offset=await _async_clock_offset(global_info, polled_at),
             boost=boost,
             global_info=global_info,
             wifi=wifi,
             fan=fan,
             errors=errors,
-            power=power,
+            device=device,
             decision=decision,
             breeze=breeze,
             room_co2=room_co2,

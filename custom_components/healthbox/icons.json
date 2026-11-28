@@ -124,6 +124,21 @@
       },
       "boost_end": {
         "default": "mdi:timer-check-outline"
+      },
+      "device_state": {
+        "default": "mdi:state-machine"
+      },
+      "clock_offset": {
+        "default": "mdi:clock-alert-outline"
+      },
+      "wifi_connection_error": {
+        "default": "mdi:wifi-alert"
+      },
+      "flow_rate": {
+        "default": "mdi:weather-windy"
+      },
+      "nominal_flow_rate": {
+        "default": "mdi:gauge"
       }
     },
     "switch": {

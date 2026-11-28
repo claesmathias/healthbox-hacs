@@ -113,7 +113,7 @@ async def test_turn_off_and_button(hass: HomeAssistant, device: FakeHealthbox, c
 async def test_boost_started_elsewhere(hass: HomeAssistant, device: FakeHealthbox, config_entry: MockConfigEntry) -> None:
     """A boost started from Renson's app shows its real level."""
     await setup_entry(hass, config_entry)
-    device.boost["1"].update(enable=True, level=180.0, remaining=400)
+    device.boost["1"].update(enable=True, level=180.0, remaining=400, timeout=2700)
     await config_entry.runtime_data.async_refresh()
     await hass.async_block_till_done()
     state = hass.states.get(TOILET)
@@ -121,6 +121,7 @@ async def test_boost_started_elsewhere(hass: HomeAssistant, device: FakeHealthbo
     assert state.attributes["level"] == "180%"
     assert state.attributes[ATTR_PERCENTAGE] == level_to_percentage(180)
     assert state.attributes["remaining"] == 400
+    assert state.attributes[ATTR_PRESET_MODE] == "45 min"
 
 
 async def test_boost_all(hass: HomeAssistant, device: FakeHealthbox, config_entry: MockConfigEntry) -> None:

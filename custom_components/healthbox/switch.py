@@ -30,6 +30,18 @@ class HealthboxSwitchDescription(SwitchEntityDescription):
 
     is_on_fn: Callable[[HealthboxCoordinatorData], bool | None]
     set_fn: Callable[[HealthboxApiClient, bool], Awaitable[None]]
+    attributes_fn: Callable[[HealthboxCoordinatorData], dict[str, Any] | None] | None = None
+
+
+def _breeze_attributes(data: HealthboxCoordinatorData) -> dict[str, Any] | None:
+    """Breeze's timing, in seconds, as the device reports it."""
+    if data.breeze is None:
+        return None
+    values = {
+        "min_hold_time": data.breeze.min_hold_time,
+        "ramp_time": data.breeze.ramp_time,
+    }
+    return {key: value for key, value in values.items() if value is not None} or None
 
 
 SWITCHES: tuple[HealthboxSwitchDescription, ...] = (
@@ -57,6 +69,7 @@ SWITCHES: tuple[HealthboxSwitchDescription, ...] = (
         entity_category=EntityCategory.CONFIG,
         is_on_fn=lambda data: data.breeze.enable if data.breeze else None,
         set_fn=lambda client, on: client.async_set_breeze_enable(on),
+        attributes_fn=_breeze_attributes,
     ),
 )
 
@@ -95,6 +108,14 @@ class HealthboxSwitch(HealthboxEntity, SwitchEntity):
     def is_on(self) -> bool | None:
         """Return the setting's state."""
         return self.entity_description.is_on_fn(self.coordinator.data)
+
+    @property
+    @override
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return extra attributes, if this switch has any."""
+        if self.entity_description.attributes_fn is None:
+            return None
+        return self.entity_description.attributes_fn(self.coordinator.data)
 
     async def _async_set(self, on: bool) -> None:
         try:

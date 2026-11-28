@@ -127,10 +127,23 @@ class _BoostFanMixin(FanEntity):
             return 0
         return level_to_percentage(self._level())
 
+    def _running_timeout(self) -> int | None:
+        """Return the running boost's full duration in seconds, if known."""
+        return None
+
     @property
     @override
     def preset_mode(self) -> str:
-        """Return the duration last chosen, or the default."""
+        """Return the running boost's duration, else the last chosen or default.
+
+        A boost started from Renson's app shows its own duration (snapped to
+        the nearest preset).
+        """
+        if self._is_active() and (timeout := self._running_timeout()):
+            return min(
+                BOOST_DURATION_PRESETS,
+                key=lambda label: abs(BOOST_DURATION_PRESETS[label] - timeout),
+            )
         return self._current_preset or self._defaults().duration_preset
 
     @property
@@ -242,6 +255,11 @@ class HealthboxRoomBoostFan(_BoostFanMixin, HealthboxRoomEntity):
         status = self.coordinator.data.boost.get(self.room_id)
         return status.remaining if status else None
 
+    @override
+    def _running_timeout(self) -> int | None:
+        status = self.coordinator.data.boost.get(self.room_id)
+        return status.timeout if status else None
+
 
 class HealthboxAllRoomsBoostFan(_BoostFanMixin, HealthboxEntity):
     """Boost every room at once, at one shared level and duration.
@@ -275,3 +293,9 @@ class HealthboxAllRoomsBoostFan(_BoostFanMixin, HealthboxEntity):
         """Return the shared level, only when every room runs the same one."""
         levels = {status.level for status in self.coordinator.data.boost.values()}
         return levels.pop() if len(levels) == 1 else None
+
+    @override
+    def _running_timeout(self) -> int | None:
+        """Return the shared duration, only when every room runs the same one."""
+        timeouts = {status.timeout for status in self.coordinator.data.boost.values()}
+        return timeouts.pop() if len(timeouts) == 1 else None

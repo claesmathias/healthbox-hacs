@@ -65,6 +65,9 @@ API_V2_DECISION_ROOM = "/v2/decision/room"
 # Used by Renson's app (seen in its native library, app 3.3.0).
 API_V1_ERROR = "/v1/error"
 API_V1_ERROR_CLEAR = "/v1/error/clear"
+# Read only for the diagnostics download; their shape is not known yet.
+API_V1_GLOBAL = "/v1/global"
+API_V1_CONSTELLATION = "/v1/constellation"
 
 API_KEY_STATE_VALID = "valid"
 
