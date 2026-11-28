@@ -188,11 +188,11 @@ async def test_scheduled_polling(
     """The coordinator polls on its interval."""
     await setup_entry(hass, config_entry)
     device.v2_data["room"]["1"]["sensor"][0]["parameter"]["temperature"]["value"] = 25.5
-    # Home Assistant adds a random sub-second offset to each scheduled poll,
-    # so step well past the interval rather than just over it.
-    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL * 2))
+    freezer.tick(timedelta(seconds=DEFAULT_SCAN_INTERVAL + 1))
     async_fire_time_changed(hass)
-    await hass.async_block_till_done()
+    # The scheduled poll runs as a background task, which block_till_done
+    # only waits for when asked; without this the assert races the poll.
+    await hass.async_block_till_done(wait_background_tasks=True)
     assert hass.states.get("sensor.toilet_temperature").state == "25.5"
 
 
