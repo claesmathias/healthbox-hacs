@@ -1,149 +1,137 @@
-"""Select platform for healthbox - default boost duration per zone."""
+"""Select platform for the Renson Healthbox integration."""
+
 from __future__ import annotations
 
-from homeassistant.core import HomeAssistant
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import EntityCategory
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.helpers.restore_state import RestoreEntity
+from typing import override
 
 from homeassistant.components.select import SelectEntity
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
 
-from .const import (
-    BOOST_DEFAULTS_ALL_ROOMS_KEY,
-    BOOST_DURATION_PRESETS,
-    DOMAIN,
-    PROFILES,
-    HealthboxRoom,
-)
-from .coordinator import HealthboxDataUpdateCoordinator
-from .entity import find_room, healthbox_device_info, healthbox_room_device_info
+from .api import HealthboxError, Room
+from .const import BOOST_DEFAULTS_ALL_ROOMS_KEY, BOOST_DURATION_PRESETS, DOMAIN, PROFILES
+from .coordinator import HealthboxConfigEntry, HealthboxDataUpdateCoordinator
+from .entity import HealthboxEntity, HealthboxRoomEntity
+
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: HealthboxConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the select platform."""
-    coordinator: HealthboxDataUpdateCoordinator = hass.data[DOMAIN][
-        config_entry.entry_id
-    ]
-
-    boost_rooms = [room for room in coordinator.api.rooms if room.boost is not None]
-
-    entities: list[CoordinatorEntity] = [
-        HealthboxBoostDefaultDurationSelect(coordinator, room) for room in boost_rooms
+    """Set up selects."""
+    coordinator = entry.runtime_data
+    boost_rooms = [r for r in coordinator.data.healthbox.rooms if r.id in coordinator.data.boost]
+    entities: list[SelectEntity] = [
+        HealthboxRoomBoostDefaultDurationSelect(coordinator, room) for room in boost_rooms
     ]
     if boost_rooms:
-        entities.append(HealthboxBoostDefaultDurationSelect(coordinator, None))
-
+        entities.append(HealthboxAllRoomsBoostDefaultDurationSelect(coordinator))
     entities.extend(
-        HealthboxRoomProfileSelect(coordinator, room)
-        for room in coordinator.api.rooms
+        HealthboxProfileSelect(coordinator, room)
+        for room in coordinator.data.healthbox.rooms
         if room.profile_name is not None
     )
-
     async_add_entities(entities)
 
 
-class HealthboxBoostDefaultDurationSelect(
-    CoordinatorEntity[HealthboxDataUpdateCoordinator], RestoreEntity, SelectEntity
-):
-    """The boost duration a zone's fan starts at when just toggled on.
+class _BoostDefaultDurationMixin(RestoreEntity, SelectEntity):
+    """The duration a zone's boost fan uses when simply toggled on.
 
-    Used when no preset is explicitly chosen.
+    Kept in Home Assistant only; nothing is written to the device.
     """
 
-    _attr_has_entity_name = True
+    coordinator: HealthboxDataUpdateCoordinator
     _attr_entity_category = EntityCategory.CONFIG
     _attr_options = list(BOOST_DURATION_PRESETS)
-    _attr_icon = "mdi:timer-cog-outline"
-    _attr_name = "Default Boost Duration"
-
-    def __init__(
-        self, coordinator: HealthboxDataUpdateCoordinator, room: HealthboxRoom | None
-    ) -> None:
-        """Initialize the default boost duration select entity.
-
-        `room=None` is the "all rooms" boost fan's own default, kept
-        separate from any single room's default.
-        """
-        super().__init__(coordinator)
-
-        if room is None:
-            self._defaults_key: int | str = BOOST_DEFAULTS_ALL_ROOMS_KEY
-            self._attr_unique_id = (
-                f"{coordinator.config_entry.entry_id}-boost_all_default_duration"
-            )
-            self._attr_device_info = healthbox_device_info(coordinator)
-        else:
-            self._defaults_key = int(room.room_id)
-            self._attr_unique_id = (
-                f"{coordinator.config_entry.entry_id}-{room.room_id}-boost_default_duration"
-            )
-            self._attr_device_info = healthbox_room_device_info(coordinator, room)
+    _attr_translation_key = "boost_default_duration"
+    _defaults_key: int | str
 
     @property
+    @override
     def current_option(self) -> str:
-        """Return the currently configured default boost duration."""
+        """Return the configured default duration."""
         return self.coordinator.get_boost_defaults(self._defaults_key).duration_preset
 
+    @override
     async def async_added_to_hass(self) -> None:
-        """Restore the configured default across HA restarts."""
+        """Restore the configured default across restarts."""
         await super().async_added_to_hass()
-        last_state = await self.async_get_last_state()
-        if last_state is not None and last_state.state in BOOST_DURATION_PRESETS:
-            self.coordinator.get_boost_defaults(
-                self._defaults_key
-            ).duration_preset = last_state.state
+        last = await self.async_get_last_state()
+        if last is not None and last.state in BOOST_DURATION_PRESETS:
+            self.coordinator.get_boost_defaults(self._defaults_key).duration_preset = last.state
+            # The boost fan shows these defaults; let it pick up the change.
+            self.coordinator.async_update_listeners()
 
+    @override
     async def async_select_option(self, option: str) -> None:
-        """Update the configured default boost duration."""
+        """Change the default duration."""
         self.coordinator.get_boost_defaults(self._defaults_key).duration_preset = option
-        self.async_write_ha_state()
+        self.coordinator.async_update_listeners()
 
 
-class HealthboxRoomProfileSelect(
-    CoordinatorEntity[HealthboxDataUpdateCoordinator], SelectEntity
-):
-    """The room's ventilation profile (Eco/Health/Intense).
+class HealthboxRoomBoostDefaultDurationSelect(_BoostDefaultDurationMixin, HealthboxRoomEntity):
+    """A room's default boost duration."""
 
-    Wraps the existing change_room_profile service/coordinator method as
-    an entity - same "prefer a default HA entity over a service-call-only
-    action" pattern boost got in Plan 003.
+    def __init__(self, coordinator: HealthboxDataUpdateCoordinator, room: Room) -> None:
+        """Initialize the select."""
+        HealthboxRoomEntity.__init__(self, coordinator, room, "boost_default_duration")
+        self._defaults_key = room.id
+
+
+class HealthboxAllRoomsBoostDefaultDurationSelect(_BoostDefaultDurationMixin, HealthboxEntity):
+    """The all-rooms boost fan's default duration."""
+
+    _defaults_key = BOOST_DEFAULTS_ALL_ROOMS_KEY
+
+    def __init__(self, coordinator: HealthboxDataUpdateCoordinator) -> None:
+        """Initialize the select."""
+        HealthboxEntity.__init__(self, coordinator, "boost_all_default_duration")
+
+
+class HealthboxProfileSelect(HealthboxRoomEntity, SelectEntity):
+    """A room's ventilation profile.
+
+    Options keep the capitalized names ("Eco", "Health", "Intense") this
+    integration has always used, so existing automations keep working.
     """
 
-    _attr_has_entity_name = True
     _attr_options = PROFILES
-    _attr_icon = "mdi:account-box"
-    _attr_name = "Profile"
+    _attr_translation_key = "profile"
 
-    def __init__(
-        self, coordinator: HealthboxDataUpdateCoordinator, room: HealthboxRoom
-    ) -> None:
-        """Initialize the room profile select entity."""
-        super().__init__(coordinator)
-
-        self._room_id: int = int(room.room_id)
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}-{room.room_id}-profile"
-        self._attr_device_info = healthbox_room_device_info(coordinator, room)
+    def __init__(self, coordinator: HealthboxDataUpdateCoordinator, room: Room) -> None:
+        """Initialize the select."""
+        super().__init__(coordinator, room, "profile")
 
     @property
-    def _room(self):
-        """Return the current room data from the coordinator, or None if missing."""
-        return find_room(self.coordinator, self._room_id)
-
-    @property
+    @override
     def current_option(self) -> str | None:
-        """Return the room's current ventilation profile."""
-        room = self._room
-        return room.profile_name if room else None
+        """Return the room's current profile."""
+        room = self.room
+        if room is None or room.profile_name is None:
+            return None
+        profile = room.profile_name.capitalize()
+        return profile if profile in PROFILES else None
 
+    @override
     async def async_select_option(self, option: str) -> None:
-        """Set the room's ventilation profile."""
-        await self.coordinator.change_room_profile(
-            room_id=self._room_id, profile_name=option
-        )
-        await self.coordinator.async_request_refresh()
+        """Change the room's profile."""
+        if self.room is None:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="room_not_found",
+                translation_placeholders={"room_id": str(self.room_id)},
+            )
+        try:
+            await self.coordinator.async_set_profile(self.room_id, option)
+        except HealthboxError as err:
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+                translation_placeholders={"error": str(err)},
+            ) from err

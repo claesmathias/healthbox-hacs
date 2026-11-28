@@ -1,0 +1,4 @@
+# Test dependencies. pytest-homeassistant-custom-component pins a matching
+# homeassistant release; CI also installs the minimum supported release.
+pytest-homeassistant-custom-component
+home-assistant-frontend

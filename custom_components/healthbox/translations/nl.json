@@ -1,50 +1,363 @@
 {
-    "config": {
-        "step": {
-            "user": {
-                "description": "Voer de verbindingsgegevens in voor je Renson Healthbox 3.",
-                "data": {
-                    "host": "IP-adres",
-                    "api_key": "API-sleutel"
-                }
-            },
-            "reconfigure": {
-                "description": "Werk de verbindingsgegevens voor deze Healthbox bij, bijvoorbeeld als het IP-adres is gewijzigd.",
-                "data": {
-                    "host": "IP-adres",
-                    "api_key": "API-sleutel"
-                }
-            },
-            "reauth_confirm": {
-                "description": "De API-sleutel van je Healthbox werkt niet meer. Voer een nieuwe in om de geavanceerde functies actief te houden.",
-                "data": {
-                    "api_key": "API-sleutel"
-                }
-            }
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "manual": {
+        "title": "Verbinden met je Healthbox",
+        "description": "Er werd automatisch geen Healthbox gevonden. Voer het IP-adres of de hostnaam van je Renson Healthbox 3 in.",
+        "data": {
+          "host": "Host"
         },
-        "error": {
-            "auth": "De API-sleutel is onjuist.",
-            "connection": "Kan geen verbinding maken met de Healthbox 3-eenheid.",
-            "unknown": "Er is een onbekende fout opgetreden."
-        },
-        "abort": {
-            "reconfigure_successful": "Herconfiguratie is gelukt.",
-            "reauth_successful": "Herauthenticatie is gelukt.",
-            "cannot_connect": "Kon geen verbinding maken met de gevonden Healthbox.",
-            "no_matching_entry": "Geen geconfigureerde Healthbox komt overeen met dit apparaat; genegeerd.",
-            "wrong_device": "Dit adres hoort bij een andere Healthbox dan degene die wordt geherconfigureerd."
+        "data_description": {
+          "host": "Bijvoorbeeld 192.168.1.20."
         }
+      },
+      "discovery_select": {
+        "title": "Kies een Healthbox",
+        "description": "Er werden meerdere toestellen gevonden. Kies het toestel dat je wilt instellen.",
+        "data": {
+          "host": "Toestel"
+        }
+      },
+      "discovery_confirm": {
+        "title": "Deze Healthbox instellen?",
+        "description": "{description} (serienummer {serial}) gevonden op {ip}."
+      },
+      "api_key": {
+        "title": "Optioneel: API-sleutel",
+        "description": "Zonder API-sleutel krijg je luchtdebiet per ruimte, boost en profielen. Een API-sleutel voegt temperatuur-, vochtigheids-, CO2-, VOC- en luchtkwaliteitssensoren toe, vermogen en energie, en de instellingen voor vraaggestuurde ventilatie, stille modus, Breeze en CO2-drempel. Vraag een sleutel aan bij Renson support (service@renson.be) voor serienummer {serial}. Is er al een sleutel actief op het toestel, laat dit dan leeg: die wordt automatisch herkend.",
+        "data": {
+          "api_key": "API-sleutel"
+        }
+      },
+      "reconfigure": {
+        "title": "Healthbox herconfigureren",
+        "description": "Wijzig het adres of de API-sleutel. Laat de API-sleutel leeg om de huidige te behouden.",
+        "data": {
+          "host": "Host",
+          "api_key": "API-sleutel"
+        }
+      },
+      "reauth_confirm": {
+        "title": "API-sleutel opnieuw invoeren",
+        "description": "De Healthbox aanvaardt de opgeslagen API-sleutel niet meer. De integratie blijft werken met de basisfuncties tot je een geldige sleutel invoert.",
+        "data": {
+          "api_key": "API-sleutel"
+        }
+      }
     },
-    "options": {
-        "step": {
-            "init": {
-                "data": {
-                    "api_key": "API-sleutel"
-                }
-            }
-        },
-        "error": {
-            "invalid_auth": "De API-sleutel is onjuist."
-        }
+    "error": {
+      "cannot_connect": "Kan geen verbinding maken met de Healthbox. Controleer het adres en of het bereikbaar is vanaf Home Assistant.",
+      "invalid_auth": "De Healthbox heeft de API-sleutel niet aanvaard.",
+      "unknown": "Onverwachte fout."
+    },
+    "abort": {
+      "already_configured": "Deze Healthbox is al geconfigureerd.",
+      "already_in_progress": "Deze Healthbox wordt al ingesteld.",
+      "cannot_connect": "Kon geen verbinding maken met de gevonden Healthbox.",
+      "no_matching_entry": "Geen geconfigureerde Healthbox komt overeen met dit toestel.",
+      "reauth_successful": "Herauthenticatie is gelukt.",
+      "reconfigure_successful": "Herconfiguratie is gelukt.",
+      "wrong_device": "Dit adres hoort bij een andere Healthbox dan degene die wordt geherconfigureerd."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "scan_interval": "Update-interval"
+        },
+        "data_description": {
+          "scan_interval": "Hoe vaak de Healthbox wordt bevraagd, in seconden. Kortere intervallen belasten het toestel meer."
+        }
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "boost_status": {
+        "name": "Booststatus"
+      },
+      "internet_connection": {
+        "name": "Internettoegang"
+      }
+    },
+    "button": {
+      "stop_boost": {
+        "name": "Boost stoppen"
+      },
+      "clear_errors": {
+        "name": "Toestelfouten wissen"
+      }
+    },
+    "fan": {
+      "boost": {
+        "name": "Boost"
+      },
+      "boost_all": {
+        "name": "Boost alle ruimtes"
+      }
+    },
+    "number": {
+      "boost_default_level": {
+        "name": "Standaard boostniveau"
+      },
+      "minimum_ventilation_level": {
+        "name": "Minimaal ventilatieniveau"
+      },
+      "breeze_temperature": {
+        "name": "Breeze-temperatuur"
+      },
+      "silent_reduction": {
+        "name": "Reductie stille modus"
+      },
+      "co2_threshold": {
+        "name": "CO2-drempel"
+      }
+    },
+    "select": {
+      "boost_default_duration": {
+        "name": "Standaard boostduur"
+      },
+      "profile": {
+        "name": "Profiel"
+      }
+    },
+    "sensor": {
+      "global_aqi": {
+        "name": "Globale luchtkwaliteitsindex",
+        "state_attributes": {
+          "qualification": {
+            "name": "Kwalificatie",
+            "state": {
+              "very_good": "Zeer goed",
+              "good": "Goed",
+              "moderate": "Matig",
+              "poor": "Slecht",
+              "very_poor": "Zeer slecht"
+            }
+          }
+        }
+      },
+      "global_aqi_level": {
+        "name": "Globale luchtkwaliteit",
+        "state": {
+          "very_good": "Zeer goed",
+          "good": "Goed",
+          "moderate": "Matig",
+          "poor": "Slecht",
+          "very_poor": "Zeer slecht"
+        }
+      },
+      "global_ventilation_level": {
+        "name": "Ventilatieniveau"
+      },
+      "error_count": {
+        "name": "Aantal fouten"
+      },
+      "power": {
+        "name": "Vermogen"
+      },
+      "energy": {
+        "name": "Energie"
+      },
+      "fan_flow": {
+        "name": "Ventilatordebiet"
+      },
+      "fan_power": {
+        "name": "Ventilatorvermogen"
+      },
+      "fan_pressure": {
+        "name": "Ventilatordruk"
+      },
+      "fan_voltage": {
+        "name": "Ventilatorspanning"
+      },
+      "fan_rpm": {
+        "name": "Ventilatortoerental"
+      },
+      "firmware_version": {
+        "name": "Firmwareversie"
+      },
+      "connection_type": {
+        "name": "Verbindingstype"
+      },
+      "wifi_status": {
+        "name": "Wifi-status"
+      },
+      "wifi_internet_connection": {
+        "name": "Wifi-internetverbinding"
+      },
+      "wifi_ssid": {
+        "name": "Wifi-SSID"
+      },
+      "temperature": {
+        "name": "Temperatuur"
+      },
+      "humidity": {
+        "name": "Vochtigheid"
+      },
+      "co2_concentration": {
+        "name": "CO2-concentratie"
+      },
+      "voc": {
+        "name": "Vluchtige organische stoffen"
+      },
+      "aqi": {
+        "name": "Luchtkwaliteitsindex",
+        "state_attributes": {
+          "qualification": {
+            "name": "Kwalificatie",
+            "state": {
+              "very_good": "Zeer goed",
+              "good": "Goed",
+              "moderate": "Matig",
+              "poor": "Slecht",
+              "very_poor": "Zeer slecht"
+            }
+          }
+        }
+      },
+      "aqi_level": {
+        "name": "Luchtkwaliteit",
+        "state": {
+          "very_good": "Zeer goed",
+          "good": "Goed",
+          "moderate": "Matig",
+          "poor": "Slecht",
+          "very_poor": "Zeer slecht"
+        }
+      },
+      "airflow_ventilation_rate": {
+        "name": "Ventilatiedebiet"
+      },
+      "profile": {
+        "name": "Profiel"
+      },
+      "boost_level": {
+        "name": "Boostniveau"
+      },
+      "boost_remaining": {
+        "name": "Resterende boosttijd"
+      },
+      "boost_remaining_formatted": {
+        "name": "Resterende boosttijd (opgemaakt)"
+      },
+      "boost_end": {
+        "name": "Einde boost"
+      }
+    },
+    "switch": {
+      "demand_control": {
+        "name": "Vraaggestuurde ventilatie"
+      },
+      "silent": {
+        "name": "Stille modus"
+      },
+      "breeze": {
+        "name": "Breeze"
+      }
+    },
+    "time": {
+      "silent_start_time": {
+        "name": "Starttijd stille modus"
+      },
+      "silent_stop_time": {
+        "name": "Eindtijd stille modus"
+      }
+    }
+  },
+  "exceptions": {
+    "room_not_found": {
+      "message": "Ruimte {room_id} wordt niet meer gemeld door de Healthbox."
+    },
+    "no_boost_rooms": {
+      "message": "De Healthbox meldt geen ruimtes die boost ondersteunen."
+    },
+    "invalid_preset": {
+      "message": "Onbekende boostduur: {preset}."
+    },
+    "boost_failed": {
+      "message": "Kon de boost niet wijzigen: {error}"
+    },
+    "write_failed": {
+      "message": "Kon de instelling op de Healthbox niet wijzigen: {error}"
+    },
+    "settings_unavailable": {
+      "message": "De instellingen van de Healthbox konden niet worden gelezen. Probeer later opnieuw."
+    },
+    "device_not_found": {
+      "message": "Toestel {device_id} werd niet gevonden."
+    },
+    "entry_not_loaded": {
+      "message": "De Healthbox-integratie voor dit toestel is niet geladen."
+    },
+    "not_a_room": {
+      "message": "Toestel {device_id} is geen Healthbox-ruimte."
+    }
+  },
+  "issues": {
+    "device_error": {
+      "title": "Healthbox: storing {category}",
+      "description": "De Healthbox meldt een storing ({severity}) in {category} (code {code}): {description}\n\nGemeld op {time}. Kijk in de Renson-app of contacteer je installateur. Deze melding verdwijnt zodra het toestel ze niet meer meldt. De knop \"Toestelfouten wissen\" (standaard uitgeschakeld) wist alle storingen tegelijk, zoals de Renson-app."
+    },
+    "device_error_unknown": {
+      "title": "Healthbox meldt een storing ({severity})",
+      "description": "De Healthbox meldt een storing (code {code}): {description}\n\nGemeld op {time}. Kijk in de Renson-app of contacteer je installateur. Deze melding verdwijnt zodra het toestel ze niet meer meldt. De knop \"Toestelfouten wissen\" (standaard uitgeschakeld) wist alle storingen tegelijk, zoals de Renson-app."
+    }
+  },
+  "services": {
+    "start_room_boost": {
+      "name": "Boost starten in ruimte",
+      "description": "Verhoogt de ventilatie in één ruimte.",
+      "fields": {
+        "device_id": {
+          "name": "Ruimte",
+          "description": "Het Healthbox-ruimtetoestel."
+        },
+        "boost_level": {
+          "name": "Niveau",
+          "description": "Boostniveau, 10-200% van het nominale debiet van de ruimte."
+        },
+        "boost_timeout": {
+          "name": "Duur",
+          "description": "Hoe lang de boost duurt, in minuten."
+        }
+      }
+    },
+    "stop_room_boost": {
+      "name": "Boost stoppen in ruimte",
+      "description": "Stopt de boost in één ruimte.",
+      "fields": {
+        "device_id": {
+          "name": "Ruimte",
+          "description": "Het Healthbox-ruimtetoestel."
+        }
+      }
+    },
+    "change_room_profile": {
+      "name": "Profiel van ruimte wijzigen",
+      "description": "Stelt het ventilatieprofiel van één ruimte in.",
+      "fields": {
+        "device_id": {
+          "name": "Ruimte",
+          "description": "Het Healthbox-ruimtetoestel."
+        },
+        "profile_name": {
+          "name": "Profiel",
+          "description": "Eco, Health of Intense."
+        }
+      }
+    }
+  },
+  "system_health": {
+    "info": {
+      "can_reach_device": "Toestel bereikbaar",
+      "firmware_version": "Firmwareversie",
+      "api_key_active": "API-sleutel actief",
+      "poll_interval_seconds": "Poll-interval (seconden)",
+      "last_poll_successful": "Laatste poll gelukt",
+      "rooms": "Ruimtes"
+    }
+  }
 }

@@ -2,7 +2,7 @@
 // Renson Healthbox room boost control card for Home Assistant Lovelace
 //
 // Bundled with the integration - registered automatically as a Lovelace
-// resource on startup (see async_setup_entry in __init__.py). No manual
+// resource on startup (see async_setup in __init__.py). No manual
 // "Resources" setup needed; just add a dashboard card with:
 //
 //   type: custom:ventilation-boost-card
@@ -31,7 +31,7 @@
 // with. The card stops mirroring the moment you touch the stepper/chips
 // yourself, until the dashboard is reloaded.
 
-const CARD_VERSION = '3.1.0'; // keep in sync with CARD_VERSION in __init__.py
+const CARD_VERSION = '3.2.0'; // keep in sync with CARD_VERSION in __init__.py
 
 const LEVEL_MIN  = 10;
 const LEVEL_MAX  = 100;
@@ -46,8 +46,16 @@ const PRESETS = [
   { label: '4 hours', short: '4h',  sec: 14400 },
 ];
 
-const PRESET_SECS  = Object.fromEntries(PRESETS.map(p => [p.label, p.sec]));
-const PRESET_SHORT = Object.fromEntries(PRESETS.map(p => [p.label, p.short]));
+// Durations the fan also accepts but the card has no chip for, so a boost
+// started elsewhere with one of them still shows the right progress.
+const EXTRA_PRESETS = [
+  { label: '10 min', short: '10′', sec: 600  },
+  { label: '20 min', short: '20′', sec: 1200 },
+  { label: '45 min', short: '45′', sec: 2700 },
+];
+
+const PRESET_SECS  = Object.fromEntries([...PRESETS, ...EXTRA_PRESETS].map(p => [p.label, p.sec]));
+const PRESET_SHORT = Object.fromEntries([...PRESETS, ...EXTRA_PRESETS].map(p => [p.label, p.short]));
 
 const SEV_COLOR = { green: '#16A34A', amber: '#D97706', red: '#DC2626' };
 

@@ -1,27 +1,14 @@
 {
   "domain": "healthbox",
   "name": "Renson Healthbox",
-  "codeowners": [
-    "@rmassch"
-  ],
+  "codeowners": ["@rmassch"],
   "config_flow": true,
-  "dependencies": [
-    "http",
-    "frontend"
-  ],
-  "dhcp": [
-    {
-      "hostname": "healthbox3*"
-    }
-  ],
+  "dependencies": ["frontend", "http"],
+  "dhcp": [{ "hostname": "healthbox3*" }],
   "documentation": "https://github.com/rmassch/healthbox-hacs",
-  "homekit": {},
+  "integration_type": "hub",
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/rmassch/healthbox-hacs/issues",
-  "requirements": [
-    "pyhealthbox3==0.0.22"
-  ],
-  "ssdp": [],
-  "version": "0.8.0",
-  "zeroconf": []
+  "requirements": [],
+  "version": "0.9.0"
 }

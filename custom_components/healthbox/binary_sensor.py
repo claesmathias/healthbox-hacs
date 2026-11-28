@@ -1,110 +1,89 @@
-"""Sensor platform for healthbox."""
+"""Binary sensor platform for the Renson Healthbox integration."""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from homeassistant.core import HomeAssistant
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from typing import override
 
 from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
     BinarySensorEntity,
-    BinarySensorEntityDescription,
 )
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import DOMAIN, HealthboxRoom, LOGGER
-from .coordinator import HealthboxDataUpdateCoordinator
-from .entity import find_room, healthbox_room_device_info
+from .api import Room
+from .coordinator import HealthboxConfigEntry, HealthboxDataUpdateCoordinator
+from .entity import HealthboxEntity, HealthboxRoomEntity
 
-
-@dataclass
-class HealthboxRoomEntityDescriptionMixin:
-    """Mixin values for Healthbox Room entities."""
-
-    room: HealthboxRoom
-    is_on: bool
-
-
-@dataclass
-class HealthboxRoomBinarySensorEntityDescription(
-    BinarySensorEntityDescription, HealthboxRoomEntityDescriptionMixin
-):
-    """Class describing Healthbox Room binary sensor entities."""
-
-
-def generate_binary_room_sensors_for_healthbox(
-    coordinator: HealthboxDataUpdateCoordinator,
-) -> list[HealthboxRoomBinarySensorEntityDescription]:
-    """Generate binary sensors for each room."""
-    room_binary_sensors: list[HealthboxRoomBinarySensorEntityDescription] = []
-
-    for room in coordinator.api.rooms:
-        if room.boost is not None:
-            room_binary_sensors.append(
-                HealthboxRoomBinarySensorEntityDescription(
-                    key=f"{room.room_id}_boost_status",
-                    name="Boost Status",
-                    room=room,
-                    is_on=lambda x: x.boost.enabled
-                )
-            )
-
-    return room_binary_sensors
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
-    async_add_entities: AddEntitiesCallback,
+    entry: HealthboxConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    """Set up the sensor platform."""
-    coordinator: HealthboxDataUpdateCoordinator = hass.data[DOMAIN][
-        config_entry.entry_id
+    """Set up binary sensors."""
+    coordinator = entry.runtime_data
+    entities: list[BinarySensorEntity] = [
+        HealthboxBoostBinarySensor(coordinator, room)
+        for room in coordinator.data.healthbox.rooms
+        if room.id in coordinator.data.boost
     ]
-
-    room_binary_sensors = generate_binary_room_sensors_for_healthbox(
-        coordinator=coordinator)
-
-    entities = []
-
-    for description in room_binary_sensors:
-        entities.append(HealthboxRoomBinarySensor(coordinator, description))
-
+    info = coordinator.data.global_info
+    is_wifi = (
+        info.interface_type == "WIFI"
+        if info is not None and info.interface_type is not None
+        else coordinator.data.wifi is not None
+    )
+    if is_wifi:
+        entities.append(HealthboxInternetBinarySensor(coordinator))
     async_add_entities(entities)
 
 
-class HealthboxRoomBinarySensor(
-    CoordinatorEntity[HealthboxDataUpdateCoordinator], BinarySensorEntity
-):
-    """Representation of a Healthbox Room Sensor."""
+class HealthboxBoostBinarySensor(HealthboxRoomEntity, BinarySensorEntity):
+    """Whether a room's boost is running."""
 
-    _attr_has_entity_name = True
-    entity_description: HealthboxRoomBinarySensorEntityDescription
+    _attr_device_class = BinarySensorDeviceClass.RUNNING
+    _attr_translation_key = "boost_status"
 
-    def __init__(
-        self,
-        coordinator: HealthboxDataUpdateCoordinator,
-        description: HealthboxRoomBinarySensorEntityDescription,
-    ) -> None:
-        """Initialize Binary Sensor Domain."""
-        super().__init__(coordinator)
-
-        self.entity_description = description
-        self._attr_unique_id = f"{coordinator.config_entry.entry_id}-{description.room.room_id}-{description.key}"
-        self._attr_name = description.name
-        self._attr_device_info = healthbox_room_device_info(
-            coordinator, description.room
-        )
+    def __init__(self, coordinator: HealthboxDataUpdateCoordinator, room: Room) -> None:
+        """Initialize the binary sensor."""
+        super().__init__(coordinator, room, f"{room.id}_boost_status")
 
     @property
+    @override
+    def available(self) -> bool:
+        """Return whether this room's boost state could be read."""
+        return super().available and self.room_id in self.coordinator.data.boost
+
+    @property
+    @override
     def is_on(self) -> bool | None:
-        """Binary Sensor native value."""
-        room_id: int = int(self.entity_description.room.room_id)
-        room = find_room(self.coordinator, room_id)
+        """Return whether boost is running."""
+        status = self.coordinator.data.boost.get(self.room_id)
+        return status.enable if status else None
 
-        if room is None:
-            LOGGER.error("No matching room found for id %s", room_id)
-            return None
 
-        return self.entity_description.is_on(room)
+class HealthboxInternetBinarySensor(HealthboxEntity, BinarySensorEntity):
+    """Whether the unit reports internet access.
+
+    The integration itself only needs the LAN. Internet matters because the
+    device validates its API key online.
+    """
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_translation_key = "internet_connection"
+
+    def __init__(self, coordinator: HealthboxDataUpdateCoordinator) -> None:
+        """Initialize the binary sensor."""
+        super().__init__(coordinator, "internet_connection")
+
+    @property
+    @override
+    def is_on(self) -> bool | None:
+        """Return whether the unit has internet access, or None if unknown."""
+        wifi = self.coordinator.data.wifi
+        return wifi.internet_connection if wifi else None

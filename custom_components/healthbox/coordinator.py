@@ -1,106 +1,426 @@
-"""DataUpdateCoordinator for healthbox."""
+"""DataUpdateCoordinator for the Renson Healthbox integration."""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any, override
 
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry
 from homeassistant.const import CONF_HOST
-from homeassistant.helpers.update_coordinator import (
-    DataUpdateCoordinator,
-    UpdateFailed,
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr, discovery_flow, issue_registry as ir
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
+
+from .api import (
+    UNKNOWN_ERROR_CATEGORY,
+    BoostStatus,
+    BreezeSettings,
+    DeviceDecision,
+    DeviceError,
+    FanStatus,
+    GlobalInfo,
+    HealthboxApiClient,
+    HealthboxConnectionError,
+    HealthboxData,
+    HealthboxError,
+    RoomCO2Demand,
+    WifiStatus,
+    async_discover_broadcast,
 )
-
-from homeassistant.exceptions import ConfigEntryAuthFailed
-
-
-from pyhealthbox3.healthbox3 import (
-    Healthbox3,
-    Healthbox3ApiClientAuthenticationError,
-    Healthbox3ApiClientError,
-)
-
 from .const import (
+    BOOST_DURATION_PRESETS,
+    BOOST_LEVEL_RANGE,
     DEFAULT_BOOST_DURATION_PRESET,
     DEFAULT_BOOST_LEVEL,
     DOMAIN,
     LOGGER,
-    SCAN_INTERVAL,
+    UPDATE_TIMEOUT,
+    WIFI_STATUS_CACHE_TTL,
 )
+
+_ERROR_SEVERITY: dict[str, ir.IssueSeverity] = {
+    "critical": ir.IssueSeverity.CRITICAL,
+    "warning": ir.IssueSeverity.WARNING,
+}
+
+type HealthboxConfigEntry = ConfigEntry[HealthboxDataUpdateCoordinator]
+
+
+@dataclass
+class HealthboxCoordinatorData:
+    """Everything one refresh read from the device.
+
+    Optional blocks are None (or empty) when they could not be read, or need
+    an API key that is not active. Entities built on them go unavailable
+    rather than failing the whole refresh.
+    """
+
+    healthbox: HealthboxData
+    polled_at: datetime
+    boost: dict[int, BoostStatus] = field(default_factory=dict)
+    global_info: GlobalInfo | None = None
+    wifi: WifiStatus | None = None
+    fan: FanStatus | None = None
+    errors: list[DeviceError] | None = None
+    power: float | None = None
+    decision: DeviceDecision | None = None
+    breeze: BreezeSettings | None = None
+    room_co2: dict[int, RoomCO2Demand] = field(default_factory=dict)
+
+    @property
+    def firmware_version(self) -> str | None:
+        """Return the firmware version, if known."""
+        return self.global_info.firmware_version if self.global_info else None
 
 
 @dataclass
 class BoostDefaults:
-    """A zone's configured "what a plain boost toggle-on should do".
+    """What a plain boost toggle-on does for one zone.
 
-    Lives on the coordinator, shared between each zone's Fan (reads it for
-    a plain turn_on with no explicit percentage/preset_mode) and its
-    Number/Select "Default Boost Level"/"Default Boost Duration" entities
-    (the only things that ever write to it). The dataclass instance itself
-    is the source of truth; the config entities are just a UI for it and
-    restore its fields from their own RestoreEntity state at startup.
+    Written only by the "Default boost level"/"Default boost duration"
+    entities (which restore it across restarts). Seeded once from the
+    device's own per-room defaults when available.
     """
 
     level: int = DEFAULT_BOOST_LEVEL
     duration_preset: str = DEFAULT_BOOST_DURATION_PRESET
 
 
-# https://developers.home-assistant.io/docs/integration_fetching_data#coordinated-single-api-poll-for-data-for-all-entities
-class HealthboxDataUpdateCoordinator(DataUpdateCoordinator):
-    """Class to manage fetching data from the API."""
+def _nearest_preset(timeout: int) -> str:
+    return min(
+        BOOST_DURATION_PRESETS, key=lambda label: abs(BOOST_DURATION_PRESETS[label] - timeout)
+    )
 
-    config_entry: ConfigEntry
 
-    api: Healthbox3
+def _seed_defaults(status: BoostStatus) -> BoostDefaults:
+    defaults = BoostDefaults()
+    if status.default_level is not None:
+        low, high = BOOST_LEVEL_RANGE
+        defaults.level = round(max(low, min(high, status.default_level)))
+    if status.default_timeout:
+        defaults.duration_preset = _nearest_preset(status.default_timeout)
+    return defaults
+
+
+class HealthboxDataUpdateCoordinator(DataUpdateCoordinator[HealthboxCoordinatorData]):
+    """Poll the Healthbox and hold the latest data for every entity."""
+
+    config_entry: HealthboxConfigEntry
 
     def __init__(
-        self, hass: HomeAssistant, entry: ConfigEntry, api: Healthbox3
+        self,
+        hass: HomeAssistant,
+        entry: HealthboxConfigEntry,
+        client: HealthboxApiClient,
+        *,
+        advanced: bool,
+        update_interval: timedelta,
     ) -> None:
-        """Initialize."""
+        """Initialize the coordinator.
 
-        self.hass = hass
-        self.config_entry = entry
-        self.host: str = entry.data[CONF_HOST]
-        self.api: Healthbox3 = api
-        self.boost_defaults: dict[int | str, BoostDefaults] = {}
-
+        `advanced` is whether an API key is active on the device.
+        """
         super().__init__(
-            hass=hass,
-            logger=LOGGER,
-            name=f"{DOMAIN} - {self.host}",
-            update_interval=SCAN_INTERVAL,
+            hass,
+            LOGGER,
+            config_entry=entry,
+            name=f"{DOMAIN} {entry.data[CONF_HOST]}",
+            update_interval=update_interval,
         )
+        self.client = client
+        self.advanced = advanced
+        self.boost_defaults: dict[int | str, BoostDefaults] = {}
+        self._relocate_attempted = False
+        self._v2_data_works = True
+        self._tracked_issue_ids: set[str] = set()
+        self._wifi_cache: WifiStatus | None = None
+        self._wifi_cached_at: datetime | None = None
+        # Registry id of the unit device, set by async_setup_entry.
+        self.unit_device_id: str | None = None
+
+    # --- boost defaults --------------------------------------------------
 
     def get_boost_defaults(self, key: int | str) -> BoostDefaults:
-        """Return the boost defaults for a room id or BOOST_DEFAULTS_ALL_ROOMS_KEY, creating them if needed."""
+        """Return a zone's boost defaults, creating them if needed."""
         return self.boost_defaults.setdefault(key, BoostDefaults())
 
-    async def change_room_profile(
-        self, room_id: int, profile_name: str
-    ):
-        """Start Boosting HB Room."""
-        await self.api.async_change_room_profile(
-            room_id=room_id, profile_name=profile_name
+    # --- actions used by entities and services ---------------------------
+
+    async def async_refresh_after_write(self) -> None:
+        """Refresh straight away so a change shows without waiting.
+
+        The debounced request_refresh can hold the old state for seconds,
+        which makes a control look like it did nothing.
+        """
+        await self.async_refresh()
+
+    async def async_start_boost(self, room_ids: list[int], level: float, timeout: int) -> None:
+        """Start a boost in each room, then refresh.
+
+        Raises HealthboxError listing the rooms that failed, after trying all.
+        """
+        await self._async_boost(room_ids, enable=True, level=level, timeout=timeout)
+
+    async def async_stop_boost(self, room_ids: list[int]) -> None:
+        """Stop the boost in each room, then refresh."""
+        await self._async_boost(room_ids, enable=False)
+
+    async def _async_boost(
+        self,
+        room_ids: list[int],
+        *,
+        enable: bool,
+        level: float | None = None,
+        timeout: int | None = None,
+    ) -> None:
+        if enable:
+            active = [rid for rid in room_ids if (s := self.data.boost.get(rid)) and s.enable]
+            if active:
+                LOGGER.info(
+                    "Restarting active boost for room(s) %s; the device restarts the "
+                    "countdown from the new duration",
+                    active,
+                )
+        results = await asyncio.gather(
+            *(
+                self.client.async_set_boost(rid, enable=enable, level=level, timeout=timeout)
+                for rid in room_ids
+            ),
+            return_exceptions=True,
+        )
+        failed: list[int] = []
+        for rid, result in zip(room_ids, results, strict=True):
+            if isinstance(result, HealthboxError):
+                LOGGER.error("Failed to %s boost for room %s: %s",
+                             "start" if enable else "stop", rid, result)
+                failed.append(rid)
+            elif isinstance(result, BaseException):
+                raise result
+        await self.async_refresh_after_write()
+        if failed:
+            raise HealthboxError(f"Boost failed for room(s) {failed}")
+
+    async def async_set_profile(self, room_id: int, profile: str) -> None:
+        """Set a room's profile, then refresh."""
+        await self.client.async_set_profile(room_id, profile)
+        await self.async_refresh_after_write()
+
+    # --- polling ---------------------------------------------------------
+
+    @override
+    async def _async_update_data(self) -> HealthboxCoordinatorData:
+        async with asyncio.timeout(UPDATE_TIMEOUT):
+            healthbox = await self._async_get_healthbox()
+            boost = await self._async_get_boost(healthbox)
+            global_info = await self._optional(self.client.async_get_global_info, "global info")
+            wifi = await self._async_get_wifi(global_info)
+            fan = await self._optional(self.client.async_get_fan, "fan status")
+            errors = await self._optional(self.client.async_get_errors, "device errors")
+            power = decision = breeze = None
+            room_co2: dict[int, RoomCO2Demand] = {}
+            if self.advanced:
+                power = await self._optional(self.client.async_get_device_power, "power")
+                decision = await self._optional(self.client.async_get_decision, "decision")
+                breeze = await self._optional(self.client.async_get_breeze, "breeze")
+                room_co2 = (
+                    await self._optional(self.client.async_get_room_co2_demand, "room CO2")
+                    or {}
+                )
+
+        self._async_reconcile_error_issues(errors or [])
+        self._async_sync_unit_device(global_info)
+        return HealthboxCoordinatorData(
+            healthbox=healthbox,
+            polled_at=dt_util.utcnow(),
+            boost=boost,
+            global_info=global_info,
+            wifi=wifi,
+            fan=fan,
+            errors=errors,
+            power=power,
+            decision=decision,
+            breeze=breeze,
+            room_co2=room_co2,
         )
 
-    async def start_room_boost(
-        self, room_id: int, boost_level: int, boost_timeout: int
-    ):
-        """Start Boosting HB Room."""
-        await self.api.async_start_room_boost(
-            room_id=room_id, boost_level=boost_level, boost_timeout=boost_timeout
-        )
-
-    async def stop_room_boost(self, room_id: int):
-        """Stop Boosting HB Room."""
-        await self.api.async_stop_room_boost(room_id=room_id)
-
-    async def _async_update_data(self):
-        """Update data via library."""
+    async def _optional[T](self, fetch: Callable[[], Awaitable[T]], what: str) -> T | None:
+        """Run a non-essential read. A failure only makes its entities unavailable."""
         try:
-            await self.api.async_get_data()
+            return await fetch()
+        except HealthboxError as err:
+            LOGGER.debug("Could not read %s: %s", what, err)
+            return None
 
-        except Healthbox3ApiClientAuthenticationError as exception:
-            raise ConfigEntryAuthFailed(exception) from exception
-        except Healthbox3ApiClientError as exception:
-            raise UpdateFailed(exception) from exception
+    async def _async_get_healthbox(self) -> HealthboxData:
+        """Read `data/current`, preferring v2.
+
+        v2 carries profiles and, with an active key, the room sensors. When the
+        key stops being valid the integration keeps running on v1 data and
+        asks for reauthentication, rather than taking every entity down.
+        """
+        if self._v2_data_works or self.advanced:
+            try:
+                data = await self.client.async_get_v2_data()
+            except HealthboxConnectionError as err:
+                await self._async_try_relocate()
+                raise UpdateFailed(f"Cannot reach the Healthbox: {err}") from err
+            except HealthboxError as err:
+                if self.advanced and not await self._async_key_still_valid():
+                    self._async_handle_key_invalid()
+                elif not self.advanced:
+                    LOGGER.debug("v2 data unavailable without an API key, using v1: %s", err)
+                    self._v2_data_works = False
+                else:
+                    raise UpdateFailed(f"Unexpected answer from the Healthbox: {err}") from err
+            else:
+                self._relocate_attempted = False
+                return data
+
+        try:
+            data = await self.client.async_get_v1_data()
+        except HealthboxConnectionError as err:
+            await self._async_try_relocate()
+            raise UpdateFailed(f"Cannot reach the Healthbox: {err}") from err
+        except HealthboxError as err:
+            raise UpdateFailed(f"Unexpected answer from the Healthbox: {err}") from err
+        self._relocate_attempted = False
+        return data
+
+    async def _async_key_still_valid(self) -> bool:
+        """Tell a revoked key apart from a transient parse failure."""
+        try:
+            status = await self.client.async_get_api_key_status()
+        except HealthboxError:
+            return True
+        return status.is_valid
+
+    def _async_handle_key_invalid(self) -> None:
+        """Fall back to keyless operation and ask for a new key."""
+        LOGGER.warning(
+            "The Healthbox API key is no longer valid; continuing with basic "
+            "functionality until it is re-entered"
+        )
+        self.advanced = False
+        self.config_entry.async_start_reauth(self.hass)
+
+    async def _async_get_boost(self, healthbox: HealthboxData) -> dict[int, BoostStatus]:
+        """Read each room's boost state. A failing room is left out."""
+        boost: dict[int, BoostStatus] = {}
+        for room in healthbox.rooms:
+            try:
+                status = await self.client.async_get_boost(room.id)
+            except HealthboxError as err:
+                LOGGER.debug("Could not read boost for room %s: %s", room.id, err)
+                continue
+            boost[room.id] = status
+            if room.id not in self.boost_defaults:
+                self.boost_defaults[room.id] = _seed_defaults(status)
+        return boost
+
+    async def _async_get_wifi(self, global_info: GlobalInfo | None) -> WifiStatus | None:
+        """Read Wi-Fi status for a Wi-Fi unit, at most once per cache TTL."""
+        if global_info is not None and global_info.interface_type == "ETHERNET":
+            return None
+        now = dt_util.utcnow()
+        if self._wifi_cached_at is not None and now - self._wifi_cached_at < WIFI_STATUS_CACHE_TTL:
+            return self._wifi_cache
+        self._wifi_cache = await self._optional(self.client.async_get_wifi_status, "Wi-Fi status")
+        self._wifi_cached_at = now
+        return self._wifi_cache
+
+    # --- side effects ----------------------------------------------------
+
+    def _async_reconcile_error_issues(self, errors: list[DeviceError]) -> None:
+        """Keep one repair issue per active device fault, and drop resolved ones.
+
+        Not fixable from Home Assistant: the device only offers a bulk "clear
+        all", which could dismiss faults the user has not looked at.
+        """
+        entry_id = self.config_entry.entry_id
+        current: set[str] = set()
+        for error in errors:
+            issue_id = f"device_error_{entry_id}_{error.association_id}"
+            current.add(issue_id)
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                severity=_ERROR_SEVERITY.get(error.severity, ir.IssueSeverity.WARNING),
+                translation_key=(
+                    "device_error_unknown"
+                    if error.category == UNKNOWN_ERROR_CATEGORY
+                    else "device_error"
+                ),
+                translation_placeholders={
+                    "code": error.code,
+                    "description": error.description,
+                    "time": error.time,
+                    "severity": error.severity,
+                    "category": error.category,
+                },
+            )
+        for stale in self._tracked_issue_ids - current:
+            ir.async_delete_issue(self.hass, DOMAIN, stale)
+        self._tracked_issue_ids = current
+
+    def async_clear_issues(self) -> None:
+        """Remove every repair issue this coordinator created."""
+        for issue_id in self._tracked_issue_ids:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        self._tracked_issue_ids = set()
+
+    def _async_sync_unit_device(self, global_info: GlobalInfo | None) -> None:
+        """Keep the unit device's MAC, web UI link and firmware current."""
+        if global_info is None or self.unit_device_id is None:
+            return
+        registry = dr.async_get(self.hass)
+        device = registry.async_get(self.unit_device_id)
+        if device is None:
+            return
+        changes: dict[str, Any] = {}
+        if global_info.mac:
+            connection = (dr.CONNECTION_NETWORK_MAC, dr.format_mac(global_info.mac))
+            if connection not in device.connections:
+                changes["merge_connections"] = {connection}
+        if global_info.ip:
+            url = f"http://{global_info.ip}"
+            if device.configuration_url != url:
+                changes["configuration_url"] = url
+        if global_info.firmware_version and device.sw_version != global_info.firmware_version:
+            changes["sw_version"] = global_info.firmware_version
+        if changes:
+            registry.async_update_device(device.id, **changes)
+
+    async def _async_try_relocate(self) -> None:
+        """Look for this device at a new address, once per outage.
+
+        Only finds a candidate. The config flow confirms it over HTTP before
+        changing the stored host.
+        """
+        if self._relocate_attempted:
+            return
+        self._relocate_attempted = True
+        serial = self.config_entry.unique_id
+        if not serial or serial.startswith(f"{DOMAIN}_"):
+            return
+        try:
+            devices = await async_discover_broadcast()
+        except OSError:
+            LOGGER.debug("Broadcast discovery failed", exc_info=True)
+            return
+        match = next((d for d in devices if d.serial == serial), None)
+        if match is None or match.ip == self.config_entry.data[CONF_HOST]:
+            return
+        LOGGER.info("Healthbox %s answered at %s; reconnecting", serial, match.ip)
+        discovery_flow.async_create_flow(
+            self.hass,
+            DOMAIN,
+            context={"source": SOURCE_INTEGRATION_DISCOVERY},
+            data={CONF_HOST: match.ip},
+        )
+

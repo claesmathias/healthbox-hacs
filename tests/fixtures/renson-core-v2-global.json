@@ -1,0 +1,14 @@
+{
+  "MAC": "AA:BB:CC:DD:EE:FF",
+  "IP": "192.0.2.10",
+  "IFTYPE": "WIFI",
+  "device_type": "HEALTHBOX3",
+  "serial": "250101P0000001",
+  "warranty_number": "W-0000-0001",
+  "firmware version": "2.6.9",
+  "datetime": {
+    "date": "09/07/2026",
+    "time": "02:48:30",
+    "timezone": "Europe/Brussels"
+  }
+}

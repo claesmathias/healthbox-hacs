@@ -1,0 +1,42 @@
+name: "Tests"
+
+on:
+  push:
+    branches:
+      - "main"
+  pull_request:
+    branches:
+      - "main"
+
+jobs:
+  pytest:
+    name: "Pytest (Home Assistant ${{ matrix.homeassistant }})"
+    runs-on: "ubuntu-latest"
+    strategy:
+      fail-fast: false
+      matrix:
+        # The minimum version in hacs.json, and the newest release.
+        homeassistant: ["2026.6.0", "latest"]
+    steps:
+      - name: "Checkout the repository"
+        uses: "actions/checkout@v7.0.1"
+
+      - name: "Set up Python"
+        uses: actions/setup-python@v7.0.0
+        with:
+          python-version: "3.14"
+          cache: "pip"
+
+      - name: "Install requirements"
+        run: |
+          python3 -m pip install --upgrade pip
+          if [ "${{ matrix.homeassistant }}" = "latest" ]; then
+            python3 -m pip install pytest-homeassistant-custom-component
+          else
+            python3 -m pip install "homeassistant==${{ matrix.homeassistant }}" pytest-homeassistant-custom-component
+          fi
+          frontend=$(python3 -c "import json, homeassistant.components.frontend as f, pathlib; print(next(r for r in json.loads((pathlib.Path(f.__file__).parent / 'manifest.json').read_text())['requirements'] if r.startswith('home-assistant-frontend')))")
+          python3 -m pip install "$frontend"
+
+      - name: "Run tests"
+        run: python3 -m pytest tests -q --cov=custom_components.healthbox --cov-report=term-missing
