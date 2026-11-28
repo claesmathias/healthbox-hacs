@@ -235,6 +235,7 @@ Everything below was added on top of the original [rmassch/healthbox-hacs][healt
 - **Options (v0.9.0)** - configurable update interval (default now 15 s, was 5 s).
 - **Fixes (v0.9.0)** - services work with several Healthboxes and stay registered when one is removed; the serial-number migration of old entries now actually runs, and keeps room devices; config flow errors show their messages; controls update immediately after a change.
 - **Tests (v0.9.0)** - a test suite against real device captures, run in CI on the minimum and newest Home Assistant.
+- **Branding (v0.9.1)** - sharp icon and logo drawn from Renson's vector logo, with white versions for dark themes.
 
 <!-- ## Contributions are welcome!
 
